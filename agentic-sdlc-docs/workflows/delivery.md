@@ -15,38 +15,54 @@ a set of local artifacts, and a human records the final decision.
 | Requires | A plan approved with `approve_plan.py` (see [Planning](planning.md)) |
 | Human gate | Recording the decision on the delivered branch with `record_pr_approval.py` |
 | Results | `agentic-sdlc-records/<ticket>/` and the Git branch `sdlc/<ticket>` |
-| Write boundary | Implementer and remediator: the configured source roots. Supervisor and reviewers: their answer file only. |
+| Write boundary | Implementer and remediator: the configured source roots. Supervisor and reviewers: no source, only the runtime answer area (`.agentic-sdlc/runtime/`). |
 
 ## How it works
 
+Shapes and colours show who does each step: see [Reading the diagrams](../architecture.md#reading-the-diagrams).
+
 ```mermaid
+%%{init: {"theme": "base", "themeCSS": "p, span, div { color: #000000 !important; font-family: arial, helvetica, sans-serif !important; }", "themeVariables": {"fontFamily": "arial, helvetica, sans-serif", "fontSize": "16px", "primaryColor": "#f3f4f6", "primaryTextColor": "#000000", "primaryBorderColor": "#374151", "secondaryColor": "#ffffff", "tertiaryColor": "#ffffff", "textColor": "#000000", "lineColor": "#64748b", "edgeLabelBackground": "#ffffff", "labelBackground": "#ffffff", "clusterBkg": "#f8fafc", "clusterBorder": "#64748b", "titleColor": "#000000", "actorBkg": "#ffffff", "actorBorder": "#374151", "actorTextColor": "#000000", "actorLineColor": "#64748b", "signalColor": "#334155", "signalTextColor": "#000000", "labelBoxBkgColor": "#e2e8f0", "labelBoxBorderColor": "#64748b", "labelTextColor": "#000000", "loopTextColor": "#000000", "noteBkgColor": "#fef9c3", "noteTextColor": "#000000", "noteBorderColor": "#a16207", "transitionColor": "#64748b", "transitionLabelColor": "#000000", "stateLabelColor": "#000000", "stateBkg": "#f3f4f6", "labelColor": "#000000", "compositeBackground": "#f8fafc"}}}%%
 flowchart TD
     A["Check the plan is approved,<br/>its hash and its baseline"] --> B["Create or resume<br/>branch sdlc/ticket"]
-    B --> M{Implementation mode}
-    M -- hybrid --> SUP[Code Supervisor assigns tasks]
-    SUP --> WK["Workers implement in waves;<br/>independent tasks at the same time"]
-    WK --> INT[Integration pass]
-    M -- single --> IMP[One Implementer]
+    B --> M{"Implementation mode"}
+    M -- hybrid --> SUP(["Code Supervisor assigns tasks"])
+    SUP --> WK(["Workers implement in waves;<br/>independent tasks at the same time"])
+    WK --> INT(["Integration pass"])
+    M -- single --> IMP(["One Implementer"])
     INT --> VER
     IMP --> VER["Verify with the<br/>project's commands"]
-    VER --> OK{Passed?}
-    OK -- "no, first time" --> REP[One repair turn]
+    VER --> OK{"Passed?"}
+    OK -- "no, first time" --> REP(["One repair turn"])
     REP --> VER
-    OK -- "no, after repair" --> BL[BLOCKED]
+    OK -- "no, after repair" --> BL[("BLOCKED")]
     OK -- yes --> PR["Write the PR artifacts<br/>(local only)"]
-    PR --> REV["Independent PR Reviewer,<br/>standards reviewers beside it"]
+    PR --> REV(["Independent PR Reviewer,<br/>standards reviewers beside it"])
     REV --> F{"Auto-fixable findings<br/>and rounds left?"}
-    F -- yes --> REM[Remediator]
+    F -- yes --> REM(["Remediator"])
     REM -- "changed nothing" --> ESC["Escalate those findings<br/>to the human"]
     ESC --> BRIEF
-    REM -- changed code --> V2[Verify again]
+    REM -- changed code --> V2["Verify again"]
     V2 -- failed --> BL
     V2 -- passed --> REV
-    F -- no --> BRIEF[Human Review Brief]
-    BRIEF --> H[Human decision]
-    BL -. "fix by hand, commit,<br/>run with resume=true" .-> RES{Resume point}
+    F -- no --> BRIEF[("Human Review Brief")]
+    BRIEF --> H[/"Gate: person decides<br/>record_pr_approval.py"\]
+    BL -.-> HF[/"Person fixes by hand, commits,<br/>runs with resume=true"\]
+    HF -.-> RES{"Resume point"}
     RES -- implementation --> WK
     RES -- verification --> VER
+    classDef wf fill:#dbeafe,stroke:#1d4ed8,stroke-width:2px,color:#000000
+    classDef py fill:#f3f4f6,stroke:#374151,color:#000000
+    classDef agent fill:#ede9fe,stroke:#6d28d9,color:#000000
+    classDef agentw fill:#ede9fe,stroke:#6d28d9,stroke-width:4px,color:#000000
+    classDef human fill:#ffedd5,stroke:#c2410c,stroke-width:2px,color:#000000
+    classDef rec fill:#dcfce7,stroke:#15803d,color:#000000
+    classDef ext fill:#ccfbf1,stroke:#0f766e,color:#000000
+    class A,B,M,VER,OK,PR,F,ESC,V2,RES py
+    class SUP,REV agent
+    class WK,INT,IMP,REP,REM agentw
+    class BL,BRIEF rec
+    class H,HF human
 ```
 
 1. **Check.** Python re-verifies that the plan is approved, that its hash matches, and that the approved baseline
@@ -141,17 +157,21 @@ Detailed evidence (agent answers, dispatch, the wave schedule, per-task patches,
 `.agentic-sdlc/runtime/<ticket_id>/<run-id>/`, which Git ignores. The manifest state moves like this:
 
 ```mermaid
+%%{init: {"theme": "base", "themeCSS": "p, span, div { color: #000000 !important; font-family: arial, helvetica, sans-serif !important; }", "themeVariables": {"fontFamily": "arial, helvetica, sans-serif", "fontSize": "16px", "primaryColor": "#f3f4f6", "primaryTextColor": "#000000", "primaryBorderColor": "#374151", "secondaryColor": "#ffffff", "tertiaryColor": "#ffffff", "textColor": "#000000", "lineColor": "#64748b", "edgeLabelBackground": "#ffffff", "labelBackground": "#ffffff", "clusterBkg": "#f8fafc", "clusterBorder": "#64748b", "titleColor": "#000000", "actorBkg": "#ffffff", "actorBorder": "#374151", "actorTextColor": "#000000", "actorLineColor": "#64748b", "signalColor": "#334155", "signalTextColor": "#000000", "labelBoxBkgColor": "#e2e8f0", "labelBoxBorderColor": "#64748b", "labelTextColor": "#000000", "loopTextColor": "#000000", "noteBkgColor": "#fef9c3", "noteTextColor": "#000000", "noteBorderColor": "#a16207", "transitionColor": "#64748b", "transitionLabelColor": "#000000", "stateLabelColor": "#000000", "stateBkg": "#f3f4f6", "labelColor": "#000000", "compositeBackground": "#f8fafc"}}}%%
 stateDiagram-v2
-    [*] --> READY
-    READY --> IMPLEMENTED
-    READY --> BLOCKED
-    IMPLEMENTED --> VERIFIED
-    IMPLEMENTED --> BLOCKED
-    VERIFIED --> PR_CREATED
-    PR_CREATED --> AWAITING_HUMAN_REVIEW
-    PR_CREATED --> BLOCKED
-    AWAITING_HUMAN_REVIEW --> HUMAN_APPROVED
-    AWAITING_HUMAN_REVIEW --> REJECTED
+    [*] --> READY : checks pass
+    READY --> IMPLEMENTED : agents implement, Python commits
+    READY --> BLOCKED : an implementation step fails
+    IMPLEMENTED --> VERIFIED : verification passes
+    IMPLEMENTED --> BLOCKED : still failing after the repair turn
+    VERIFIED --> PR_CREATED : Python writes the PR artifacts
+    PR_CREATED --> AWAITING_HUMAN_REVIEW : agent review and remediation end
+    PR_CREATED --> BLOCKED : a review or remediation step fails
+    BLOCKED --> READY : person fixes, new run with resume=true
+    AWAITING_HUMAN_REVIEW --> HUMAN_APPROVED : person, record_pr_approval.py
+    AWAITING_HUMAN_REVIEW --> REJECTED : person, record_pr_approval.py
+    classDef human fill:#ffedd5,stroke:#c2410c,stroke-width:2px,color:#000000
+    class AWAITING_HUMAN_REVIEW, HUMAN_APPROVED, REJECTED human
 ```
 
 ## When a run stops early
@@ -256,16 +276,29 @@ from the failed run's `.agentic-sdlc/runtime/`, so it also works when that folde
 container that mounts only `.git`, `agentic-sdlc-records/` and the sources).
 
 ```mermaid
+%%{init: {"theme": "base", "themeCSS": "p, span, div { color: #000000 !important; font-family: arial, helvetica, sans-serif !important; }", "themeVariables": {"fontFamily": "arial, helvetica, sans-serif", "fontSize": "16px", "primaryColor": "#f3f4f6", "primaryTextColor": "#000000", "primaryBorderColor": "#374151", "secondaryColor": "#ffffff", "tertiaryColor": "#ffffff", "textColor": "#000000", "lineColor": "#64748b", "edgeLabelBackground": "#ffffff", "labelBackground": "#ffffff", "clusterBkg": "#f8fafc", "clusterBorder": "#64748b", "titleColor": "#000000", "actorBkg": "#ffffff", "actorBorder": "#374151", "actorTextColor": "#000000", "actorLineColor": "#64748b", "signalColor": "#334155", "signalTextColor": "#000000", "labelBoxBkgColor": "#e2e8f0", "labelBoxBorderColor": "#64748b", "labelTextColor": "#000000", "loopTextColor": "#000000", "noteBkgColor": "#fef9c3", "noteTextColor": "#000000", "noteBorderColor": "#a16207", "transitionColor": "#64748b", "transitionLabelColor": "#000000", "stateLabelColor": "#000000", "stateBkg": "#f3f4f6", "labelColor": "#000000", "compositeBackground": "#f8fafc"}}}%%
 flowchart TD
-    M["Read the BLOCKED manifest<br/>(before anything is written)"] --> C{"Plan hash, branch,<br/>commits, roots, tasks OK?"}
+    HS[/"Person starts a run<br/>with resume=true"\] --> M
+    M[("Read the BLOCKED manifest<br/>(before anything is written)")] --> C{"Plan hash, branch,<br/>commits, roots, tasks OK?"}
     C -- no --> X["Refused: run failed,<br/>manifest unchanged"]
     C -- yes --> D{"Base branch changed<br/>the same files?"}
-    D -- yes --> B["BLOCKED base_drift_overlap"]
-    D -- no --> P{resume_point}
-    P -- implementation --> I["Saved tasks: skip finished ones,<br/>run the rest, integrate"]
-    P -- verification --> V[Verify]
+    D -- yes --> B[("BLOCKED base_drift_overlap")]
+    D -- no --> P{"resume_point"}
+    P -- implementation --> I(["Saved tasks: skip finished ones,<br/>run the rest, integrate"])
+    P -- verification --> V["Verify"]
     I --> V
     V --> R["Repair, PR, review,<br/>remediation as usual"]
+    classDef wf fill:#dbeafe,stroke:#1d4ed8,stroke-width:2px,color:#000000
+    classDef py fill:#f3f4f6,stroke:#374151,color:#000000
+    classDef agent fill:#ede9fe,stroke:#6d28d9,color:#000000
+    classDef agentw fill:#ede9fe,stroke:#6d28d9,stroke-width:4px,color:#000000
+    classDef human fill:#ffedd5,stroke:#c2410c,stroke-width:2px,color:#000000
+    classDef rec fill:#dcfce7,stroke:#15803d,color:#000000
+    classDef ext fill:#ccfbf1,stroke:#0f766e,color:#000000
+    class C,X,D,P,V,R py
+    class I agentw
+    class M,B rec
+    class HS human
 ```
 
 **It refuses**, before writing anything, so the `BLOCKED` manifest stays for the next attempt, when:
@@ -363,8 +396,8 @@ branch is still at the reviewed head, writes `pr-approval-record.json`, and sets
 
   Make the follow-up fixes you accepted in step 3 as new work.
 - **Rejected:** commit the records on the base branch first if you want to keep the rejection, because the retry
-  steps remove them. Then decide why, as for a `BLOCKED` run: a plan problem means planning again (step 3b of
-  [After a `BLOCKED` run](#after-a-blocked-run)), a code problem means a new Delivery run on a fresh branch (step 3a).
+  steps remove them. Then decide why, as for a `BLOCKED` run: a plan problem means planning again (step 3c of
+  [After a `BLOCKED` run](#after-a-blocked-run)), a code problem means a new Delivery run on a fresh branch (step 3b).
 
 ## Configuration
 
@@ -373,13 +406,27 @@ Delivery reads two trusted files, the project's rule files when it has any, and 
 The project file holds everything that differs between projects.
 
 ```mermaid
+%%{init: {"theme": "base", "themeCSS": "p, span, div { color: #000000 !important; font-family: arial, helvetica, sans-serif !important; }", "themeVariables": {"fontFamily": "arial, helvetica, sans-serif", "fontSize": "16px", "primaryColor": "#f3f4f6", "primaryTextColor": "#000000", "primaryBorderColor": "#374151", "secondaryColor": "#ffffff", "tertiaryColor": "#ffffff", "textColor": "#000000", "lineColor": "#64748b", "edgeLabelBackground": "#ffffff", "labelBackground": "#ffffff", "clusterBkg": "#f8fafc", "clusterBorder": "#64748b", "titleColor": "#000000", "actorBkg": "#ffffff", "actorBorder": "#374151", "actorTextColor": "#000000", "actorLineColor": "#64748b", "signalColor": "#334155", "signalTextColor": "#000000", "labelBoxBkgColor": "#e2e8f0", "labelBoxBorderColor": "#64748b", "labelTextColor": "#000000", "loopTextColor": "#000000", "noteBkgColor": "#fef9c3", "noteTextColor": "#000000", "noteBorderColor": "#a16207", "transitionColor": "#64748b", "transitionLabelColor": "#000000", "stateLabelColor": "#000000", "stateBkg": "#f3f4f6", "labelColor": "#000000", "compositeBackground": "#f8fafc"}}}%%
 flowchart LR
-    PF["agentic-sdlc-project.json<br/>roots, write profiles, verification, rules"] --> M["Effective configuration"]
-    R[".agentic-sdlc/cao/specialists.json<br/>workers and skills"] --> M
+    MT[/"Maintainer edits<br/>both files"\] -.-> PF
+    MT -.-> R
+    PF[("agentic-sdlc-project.json<br/>roots, write profiles, verification, rules")] --> M["Effective configuration"]
+    R[(".agentic-sdlc/cao/specialists.json<br/>workers and skills")] --> M
     M --> P["Delivery preflight<br/>validates before any agent"]
     M --> H["Write-scope hook<br/>checks every write"]
-    M --> S["Code Supervisor<br/>sees workers and available skills"]
+    M --> S(["Code Supervisor<br/>sees workers and available skills"])
     M --> V["Verification<br/>runs the suites"]
+    classDef wf fill:#dbeafe,stroke:#1d4ed8,stroke-width:2px,color:#000000
+    classDef py fill:#f3f4f6,stroke:#374151,color:#000000
+    classDef agent fill:#ede9fe,stroke:#6d28d9,color:#000000
+    classDef agentw fill:#ede9fe,stroke:#6d28d9,stroke-width:4px,color:#000000
+    classDef human fill:#ffedd5,stroke:#c2410c,stroke-width:2px,color:#000000
+    classDef rec fill:#dcfce7,stroke:#15803d,color:#000000
+    classDef ext fill:#ccfbf1,stroke:#0f766e,color:#000000
+    class M,P,H,V py
+    class S agent
+    class PF,R rec
+    class MT human
 ```
 
 | What | Where | Default |

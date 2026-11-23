@@ -10,7 +10,7 @@ It never approves a plan and never changes source code.
 | | |
 |---|---|
 | Registered name | `sdlc_dev_plan` |
-| Agents | Context Normalizer, Planning Analyst, Plan Author, Plan Reviewer (four profiles, all limited to writing their own answer file) |
+| Agents | Context Normalizer, Planning Analyst, Plan Author, Plan Reviewer (four profiles; none may write source, only the runtime answer area) |
 | Done by Python | Source retrieval, validation, review-loop control, publication |
 | Human gate | Approving the reviewed plan with `approve_plan.py` |
 | Results | `agentic-sdlc-records/<ticket>/` |
@@ -18,22 +18,38 @@ It never approves a plan and never changes source code.
 
 ## How it works
 
+Shapes and colours show who does each step: see [Reading the diagrams](../architecture.md#reading-the-diagrams).
+
 ```mermaid
+%%{init: {"theme": "base", "themeCSS": "p, span, div { color: #000000 !important; font-family: arial, helvetica, sans-serif !important; }", "themeVariables": {"fontFamily": "arial, helvetica, sans-serif", "fontSize": "16px", "primaryColor": "#f3f4f6", "primaryTextColor": "#000000", "primaryBorderColor": "#374151", "secondaryColor": "#ffffff", "tertiaryColor": "#ffffff", "textColor": "#000000", "lineColor": "#64748b", "edgeLabelBackground": "#ffffff", "labelBackground": "#ffffff", "clusterBkg": "#f8fafc", "clusterBorder": "#64748b", "titleColor": "#000000", "actorBkg": "#ffffff", "actorBorder": "#374151", "actorTextColor": "#000000", "actorLineColor": "#64748b", "signalColor": "#334155", "signalTextColor": "#000000", "labelBoxBkgColor": "#e2e8f0", "labelBoxBorderColor": "#64748b", "labelTextColor": "#000000", "loopTextColor": "#000000", "noteBkgColor": "#fef9c3", "noteTextColor": "#000000", "noteBorderColor": "#a16207", "transitionColor": "#64748b", "transitionLabelColor": "#000000", "stateLabelColor": "#000000", "stateBkg": "#f3f4f6", "labelColor": "#000000", "compositeBackground": "#f8fafc"}}}%%
 flowchart TD
-    S["Retrieve sources<br/>(Python adapter)"] --> N[Context Normalizer]
+    JC{{"Jira and Confluence<br/>or local fixture"}} --> S["Retrieve sources<br/>(adapter)"]
+    S --> N(["Context Normalizer"])
     N --> V{"Context valid<br/>and ready?"}
-    V -- no --> H1["Stop: needs a human"]
-    V -- yes --> AN[Planning Analyst]
-    AN --> PA[Plan Author]
-    PA --> R[Plan Reviewer]
-    R --> D{Review result}
-    D -- PASS --> P["Publish the plan<br/>for human approval"]
-    D -- CHANGES_REQUIRED --> L{Rounds left?}
+    V -- no --> H1[("Candidate: needs a human")]
+    V -- yes --> AN(["Planning Analyst"])
+    AN --> PA(["Plan Author"])
+    PA --> R(["Plan Reviewer"])
+    R --> D{"Review result"}
+    D -- PASS --> P[("Plan published<br/>for human approval")]
+    D -- CHANGES_REQUIRED --> L{"Rounds left?"}
     L -- yes --> PA
-    L -- no --> H2["Stop: needs a human"]
+    L -- no --> H2[("Candidate: needs a human")]
     D -- CONTEXT_RENORMALIZATION_REQUIRED --> N
     D -- HUMAN_DECISION_REQUIRED --> H2
-    P --> G["Human approves or rejects"]
+    P --> G[/"Gate: person approves or rejects<br/>approve_plan.py"\]
+    classDef wf fill:#dbeafe,stroke:#1d4ed8,stroke-width:2px,color:#000000
+    classDef py fill:#f3f4f6,stroke:#374151,color:#000000
+    classDef agent fill:#ede9fe,stroke:#6d28d9,color:#000000
+    classDef agentw fill:#ede9fe,stroke:#6d28d9,stroke-width:4px,color:#000000
+    classDef human fill:#ffedd5,stroke:#c2410c,stroke-width:2px,color:#000000
+    classDef rec fill:#dcfce7,stroke:#15803d,color:#000000
+    classDef ext fill:#ccfbf1,stroke:#0f766e,color:#000000
+    class S,V,D,L py
+    class N,AN,PA,R agent
+    class H1,H2,P rec
+    class G human
+    class JC ext
 ```
 
 1. **Retrieve.** A deterministic adapter fetches the ticket and pages without rewriting them.
@@ -142,15 +158,25 @@ A candidate can never be approved or delivered: `approve_plan.py` and Delivery r
 `agentic-sdlc-records/<ticket>/development-plan.md`. Read `human-needed.json` first, then choose a way forward:
 
 ```mermaid
+%%{init: {"theme": "base", "themeCSS": "p, span, div { color: #000000 !important; font-family: arial, helvetica, sans-serif !important; }", "themeVariables": {"fontFamily": "arial, helvetica, sans-serif", "fontSize": "16px", "primaryColor": "#f3f4f6", "primaryTextColor": "#000000", "primaryBorderColor": "#374151", "secondaryColor": "#ffffff", "tertiaryColor": "#ffffff", "textColor": "#000000", "lineColor": "#64748b", "edgeLabelBackground": "#ffffff", "labelBackground": "#ffffff", "clusterBkg": "#f8fafc", "clusterBorder": "#64748b", "titleColor": "#000000", "actorBkg": "#ffffff", "actorBorder": "#374151", "actorTextColor": "#000000", "actorLineColor": "#64748b", "signalColor": "#334155", "signalTextColor": "#000000", "labelBoxBkgColor": "#e2e8f0", "labelBoxBorderColor": "#64748b", "labelTextColor": "#000000", "loopTextColor": "#000000", "noteBkgColor": "#fef9c3", "noteTextColor": "#000000", "noteBorderColor": "#a16207", "transitionColor": "#64748b", "transitionLabelColor": "#000000", "stateLabelColor": "#000000", "stateBkg": "#f3f4f6", "labelColor": "#000000", "compositeBackground": "#f8fafc"}}}%%
 flowchart TD
-    C["Candidate and human-needed.json"] --> Q{"What blocked it?"}
-    Q -- "A requirement is unclear or wrong" --> S["Fix the source, run again"]
-    Q -- "Reviews were converging" --> M["Raise max_review_rounds, run again"]
-    Q -- "A decision only a person can make" --> G["Write developer guidance"]
-    Q -- "The context never became ready" --> CS["Cold run with guidance_file"]
+    C[("Candidate and human-needed.json")] --> Q{"Person: what blocked it?"}
+    Q -- "A requirement is unclear or wrong" --> S[/"Fix the source, run again"\]
+    Q -- "Reviews were converging" --> M[/"Raise max_review_rounds, run again"\]
+    Q -- "A decision only a person can make" --> G[/"Write developer guidance"\]
+    Q -- "The context never became ready" --> CS[/"Cold run with guidance_file"\]
     G --> W{"Baseline and sources<br/>unchanged?"}
-    W -- yes --> WS["Warm start with resume_from"]
+    W -- yes --> WS[/"Warm start with resume_from"\]
     W -- no --> CS
+    classDef wf fill:#dbeafe,stroke:#1d4ed8,stroke-width:2px,color:#000000
+    classDef py fill:#f3f4f6,stroke:#374151,color:#000000
+    classDef agent fill:#ede9fe,stroke:#6d28d9,color:#000000
+    classDef agentw fill:#ede9fe,stroke:#6d28d9,stroke-width:4px,color:#000000
+    classDef human fill:#ffedd5,stroke:#c2410c,stroke-width:2px,color:#000000
+    classDef rec fill:#dcfce7,stroke:#15803d,color:#000000
+    classDef ext fill:#ccfbf1,stroke:#0f766e,color:#000000
+    class Q,W,S,M,G,CS,WS human
+    class C rec
 ```
 
 ## Human decisions
@@ -272,8 +298,9 @@ it. These are agent instructions: the hook still enforces the roots when Deliver
 
 ## Safety boundaries
 
-- The four agents may write only their instructed answer file; a hook enforces that independently of the agents.
-  See [Agent answers and write scope](../reference/write-scope-hook.md).
+- The four agents are told to write only their answer file. A hook, independent of the agents, confines them to
+  `.agentic-sdlc/runtime/`, not to that one file; exact per-step authorization is planned in the
+  [hardening plan](../../hardening-plan.md). See [Agent answers and write scope](../reference/write-scope-hook.md).
 - Python owns the control flow. The workflow, not a model, decides whether findings cause a revision,
   a re-normalization or a stop.
 - Approval is a separate human act bound to the plan's SHA-256 and the baseline SHA; a modified plan cannot be approved.

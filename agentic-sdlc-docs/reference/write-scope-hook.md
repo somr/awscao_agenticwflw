@@ -1,6 +1,6 @@
 # Agent answers and write scope
 
-All four workflows work the same way at the boundary between Python and the agents: an agent returns its
+All five workflows work the same way at the boundary between Python and the agents: an agent returns its
 result by **writing a file**, and a repository hook decides which files any agent may write. This page is the
 authoritative description of both. It is a security design, so keep it in step with the code it names.
 
@@ -20,24 +20,37 @@ Reading text from a terminal screen is not a reliable completion signal: CAO can
 `COMPLETED` while Claude Code is still working, and the screen is a redrawn TUI, not a transcript. So every
 step tells the agent to write its final answer to a specific file and the workflow waits for that file.
 
+Shapes and colours show who does each step: see [Reading the diagrams](../architecture.md#reading-the-diagrams).
+
 ```mermaid
+%%{init: {"theme": "base", "themeCSS": "p, span, div { color: #000000 !important; font-family: arial, helvetica, sans-serif !important; }", "themeVariables": {"fontFamily": "arial, helvetica, sans-serif", "fontSize": "16px", "primaryColor": "#f3f4f6", "primaryTextColor": "#000000", "primaryBorderColor": "#374151", "secondaryColor": "#ffffff", "tertiaryColor": "#ffffff", "textColor": "#000000", "lineColor": "#64748b", "edgeLabelBackground": "#ffffff", "labelBackground": "#ffffff", "clusterBkg": "#f8fafc", "clusterBorder": "#64748b", "titleColor": "#000000", "actorBkg": "#ffffff", "actorBorder": "#374151", "actorTextColor": "#000000", "actorLineColor": "#64748b", "signalColor": "#334155", "signalTextColor": "#000000", "labelBoxBkgColor": "#e2e8f0", "labelBoxBorderColor": "#64748b", "labelTextColor": "#000000", "loopTextColor": "#000000", "noteBkgColor": "#fef9c3", "noteTextColor": "#000000", "noteBorderColor": "#a16207", "transitionColor": "#64748b", "transitionLabelColor": "#000000", "stateLabelColor": "#000000", "stateBkg": "#f3f4f6", "labelColor": "#000000", "compositeBackground": "#f8fafc"}}}%%
 sequenceDiagram
-    participant W as Workflow (Python)
-    participant C as CAO server
-    participant A as Agent terminal
-    participant F as Answer file
-    W->>C: run step (terminal stays alive)
-    C->>A: prompt with the answer-file path
-    A->>F: write the final answer
-    C-->>W: step reported COMPLETED
-    W->>W: settle 5 s
-    loop every 3 s, while there is activity, for up to 30 minutes
-        W->>C: terminal status and streamed output
-        W->>F: read content
+    box rgb(229, 231, 235) Python workflow, deterministic
+        participant W as Workflow
     end
-    Note over W: accept when the content is identical on 2 polls in a row
-    W->>W: validate the answer
-    W->>C: exit and delete the terminal
+    box rgb(204, 251, 241) Infrastructure
+        participant C as CAO server
+    end
+    box rgb(237, 233, 254) Agents, LLM
+        participant A as Agent terminal
+    end
+    box rgb(220, 252, 231) Files
+        participant F as Answer file
+    end
+    rect rgb(255, 255, 255)
+        W->>C: run step (terminal stays alive)
+        C->>A: prompt with the answer-file path
+        A->>F: write the final answer
+        C-->>W: step reported COMPLETED
+        W->>W: settle 5 s
+        loop every 3 s, while there is activity, for up to 30 minutes
+            W->>C: terminal status and streamed output
+            W->>F: read content
+        end
+        Note over W: accept when the content is identical on 2 polls in a row
+        W->>W: validate the answer
+        W->>C: exit and delete the terminal
+    end
 ```
 
 - A terminal in `error` or `waiting_user_answer` is rejected at once: headless agents must never wait for a person.
@@ -68,20 +81,31 @@ overwrite an arbitrary file. The hook stops that no matter what the agent is tri
 ## What the hook decides
 
 ```mermaid
+%%{init: {"theme": "base", "themeCSS": "p, span, div { color: #000000 !important; font-family: arial, helvetica, sans-serif !important; }", "themeVariables": {"fontFamily": "arial, helvetica, sans-serif", "fontSize": "16px", "primaryColor": "#f3f4f6", "primaryTextColor": "#000000", "primaryBorderColor": "#374151", "secondaryColor": "#ffffff", "tertiaryColor": "#ffffff", "textColor": "#000000", "lineColor": "#64748b", "edgeLabelBackground": "#ffffff", "labelBackground": "#ffffff", "clusterBkg": "#f8fafc", "clusterBorder": "#64748b", "titleColor": "#000000", "actorBkg": "#ffffff", "actorBorder": "#374151", "actorTextColor": "#000000", "actorLineColor": "#64748b", "signalColor": "#334155", "signalTextColor": "#000000", "labelBoxBkgColor": "#e2e8f0", "labelBoxBorderColor": "#64748b", "labelTextColor": "#000000", "loopTextColor": "#000000", "noteBkgColor": "#fef9c3", "noteTextColor": "#000000", "noteBorderColor": "#a16207", "transitionColor": "#64748b", "transitionLabelColor": "#000000", "stateLabelColor": "#000000", "stateBkg": "#f3f4f6", "labelColor": "#000000", "compositeBackground": "#f8fafc"}}}%%
 flowchart TD
-    A[Write, Edit or NotebookEdit call] --> B{Started by CAO?<br/>CAO_TERMINAL_ID set}
-    B -- no --> Z1[Allow: a person's own session]
-    B -- yes --> C[Resolve the real path]
-    C --> D{Inside a protected folder?}
-    D -- yes --> X1[Deny]
-    D -- no --> E{Inside .agentic-sdlc/runtime?}
-    E -- yes --> Z2[Allow: the answer channel]
-    E -- no --> F[Ask CAO for the terminal's agent profile]
-    F --> G{Profile confirmed and<br/>registry config valid?}
-    G -- no --> X2[Deny: no extra access]
-    G -- yes --> H{Inside a source root<br/>this profile may write?}
-    H -- yes --> Z3[Allow]
-    H -- no --> X3[Deny]
+    A(["Agent: Write, Edit or<br/>NotebookEdit call"]) --> B{"Started by CAO?<br/>CAO_TERMINAL_ID set"}
+    B -- no --> Z1[/"Allow: a person's own session"\]
+    B -- yes --> C["Resolve the real path"]
+    C --> D{"Inside a protected folder?"}
+    D -- yes --> X1["Deny"]
+    D -- no --> E{"Inside .agentic-sdlc/runtime?"}
+    E -- yes --> Z2["Allow: the answer channel"]
+    E -- no --> F["Ask CAO for the terminal's agent profile"]
+    F --> G{"Profile confirmed and<br/>registry config valid?"}
+    G -- no --> X2["Deny: no extra access"]
+    G -- yes --> H{"Inside a source root<br/>this profile may write?"}
+    H -- yes --> Z3["Allow"]
+    H -- no --> X3["Deny"]
+    classDef wf fill:#dbeafe,stroke:#1d4ed8,stroke-width:2px,color:#000000
+    classDef py fill:#f3f4f6,stroke:#374151,color:#000000
+    classDef agent fill:#ede9fe,stroke:#6d28d9,color:#000000
+    classDef agentw fill:#ede9fe,stroke:#6d28d9,stroke-width:4px,color:#000000
+    classDef human fill:#ffedd5,stroke:#c2410c,stroke-width:2px,color:#000000
+    classDef rec fill:#dcfce7,stroke:#15803d,color:#000000
+    classDef ext fill:#ccfbf1,stroke:#0f766e,color:#000000
+    class B,C,D,E,F,G,H,X1,X2,X3,Z2,Z3 py
+    class A agent
+    class Z1 human
 ```
 
 Protected folders are never writable, for any profile: `.git`, `.claude`,
@@ -96,7 +120,7 @@ rules the reviewers enforce ([project rules](project-rules.md)) or a published r
 |---|---|
 | Planning agents, the code supervisor, the PR reviewer, the standards reviewer, the source fix reviewer | Anything under `.agentic-sdlc/runtime/`; they are told to write only their answer file, and exact per-step authorization is planned in the [hardening plan](../../hardening-plan.md) |
 | Implementer, remediator, and any worker profile listed in `write_profiles` | The same runtime area, plus the configured source roots |
-| Source-review agents | Only the answer area of the run's isolated workspace, through a hook generated for that workspace (see [source review](../workflows/source-review.md)) |
+| Source-review and follow-up agents | Only the answer area of the run's isolated workspace, through a hook generated for that workspace (see [source review](../workflows/source-review.md)) |
 | Nobody | The protected folders above |
 
 ## Configurable source roots

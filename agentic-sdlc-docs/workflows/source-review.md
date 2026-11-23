@@ -23,25 +23,41 @@ review, with a comment beside the code for each finding it can place.
 
 ## How it works
 
+Shapes and colours show who does each step: see [Reading the diagrams](../architecture.md#reading-the-diagrams).
+
 ```mermaid
+%%{init: {"theme": "base", "themeCSS": "p, span, div { color: #000000 !important; font-family: arial, helvetica, sans-serif !important; }", "themeVariables": {"fontFamily": "arial, helvetica, sans-serif", "fontSize": "16px", "primaryColor": "#f3f4f6", "primaryTextColor": "#000000", "primaryBorderColor": "#374151", "secondaryColor": "#ffffff", "tertiaryColor": "#ffffff", "textColor": "#000000", "lineColor": "#64748b", "edgeLabelBackground": "#ffffff", "labelBackground": "#ffffff", "clusterBkg": "#f8fafc", "clusterBorder": "#64748b", "titleColor": "#000000", "actorBkg": "#ffffff", "actorBorder": "#374151", "actorTextColor": "#000000", "actorLineColor": "#64748b", "signalColor": "#334155", "signalTextColor": "#000000", "labelBoxBkgColor": "#e2e8f0", "labelBoxBorderColor": "#64748b", "labelTextColor": "#000000", "loopTextColor": "#000000", "noteBkgColor": "#fef9c3", "noteTextColor": "#000000", "noteBorderColor": "#a16207", "transitionColor": "#64748b", "transitionLabelColor": "#000000", "stateLabelColor": "#000000", "stateBkg": "#f3f4f6", "labelColor": "#000000", "compositeBackground": "#f8fafc"}}}%%
 flowchart TD
-    A["Pin PR base and head,<br/>export the source"] --> B[Context Mapper]
-    B --> C[Correctness Reviewer]
-    B --> D[Security Reviewer]
-    B --> S["Standards Reviewers<br/>(project rules, one per batch)"]
-    C --> E[Finding Validator]
+    GH{{"GitHub PR<br/>or local fixture"}} --> A["Pin PR base and head,<br/>export the source"]
+    A --> B(["Context Mapper"])
+    B --> C(["Correctness Reviewer"])
+    B --> D(["Security Reviewer"])
+    B --> S(["Standards Reviewers<br/>(project rules, one per batch)"])
+    C --> E(["Finding Validator"])
     D --> E
     S --> E
     S --> SG["Suggestions outside<br/>the changed lines"]
-    E --> F{"Routing gate<br/>(Python)"}
-    F --> G[Feedback Author]
+    E --> F{"Routing gate"}
+    F --> G(["Feedback Author"])
     SG --> G
-    G --> P["Placement in the diff<br/>(Python)"]
-    P --> H["code-review.json, comments.md<br/>and review-draft.md"]
-    H --> I["AUTO_FIX queue"]
-    H --> J["HUMAN_REQUIRED queue"]
-    H --> SQ["SUGGESTION queue<br/>(project rules only)"]
-    H --> K["A person edits the draft<br/>and publishes it"]
+    G --> P["Placement in the diff"]
+    P --> H[("code-review.json, comments.md<br/>and review-draft.md")]
+    H --> I[("AUTO_FIX queue")]
+    H --> J[("HUMAN_REQUIRED queue")]
+    H --> SQ[("SUGGESTION queue<br/>(project rules only)")]
+    H -.-> K[/"Person edits the draft<br/>and publishes it"\]
+    classDef wf fill:#dbeafe,stroke:#1d4ed8,stroke-width:2px,color:#000000
+    classDef py fill:#f3f4f6,stroke:#374151,color:#000000
+    classDef agent fill:#ede9fe,stroke:#6d28d9,color:#000000
+    classDef agentw fill:#ede9fe,stroke:#6d28d9,stroke-width:4px,color:#000000
+    classDef human fill:#ffedd5,stroke:#c2410c,stroke-width:2px,color:#000000
+    classDef rec fill:#dcfce7,stroke:#15803d,color:#000000
+    classDef ext fill:#ccfbf1,stroke:#0f766e,color:#000000
+    class A,SG,F,P py
+    class B,C,D,S,E,G agent
+    class H,I,J,SQ rec
+    class K human
+    class GH ext
 ```
 
 1. **Context Mapper.** Accounts for every changed file, separates source and test files from out-of-scope material,
@@ -73,16 +89,26 @@ mapper runs before them and the validator and feedback author after them.
 A finding is `AUTO_FIX` only if every condition holds. Otherwise it is `HUMAN_REQUIRED`, with explicit reasons.
 
 ```mermaid
+%%{init: {"theme": "base", "themeCSS": "p, span, div { color: #000000 !important; font-family: arial, helvetica, sans-serif !important; }", "themeVariables": {"fontFamily": "arial, helvetica, sans-serif", "fontSize": "16px", "primaryColor": "#f3f4f6", "primaryTextColor": "#000000", "primaryBorderColor": "#374151", "secondaryColor": "#ffffff", "tertiaryColor": "#ffffff", "textColor": "#000000", "lineColor": "#64748b", "edgeLabelBackground": "#ffffff", "labelBackground": "#ffffff", "clusterBkg": "#f8fafc", "clusterBorder": "#64748b", "titleColor": "#000000", "actorBkg": "#ffffff", "actorBorder": "#374151", "actorTextColor": "#000000", "actorLineColor": "#64748b", "signalColor": "#334155", "signalTextColor": "#000000", "labelBoxBkgColor": "#e2e8f0", "labelBoxBorderColor": "#64748b", "labelTextColor": "#000000", "loopTextColor": "#000000", "noteBkgColor": "#fef9c3", "noteTextColor": "#000000", "noteBorderColor": "#a16207", "transitionColor": "#64748b", "transitionLabelColor": "#000000", "stateLabelColor": "#000000", "stateBkg": "#f3f4f6", "labelColor": "#000000", "compositeBackground": "#f8fafc"}}}%%
 flowchart TD
-    F["Validated finding<br/>(source evidence shows a defect the PR introduced or worsened)"] --> A1{"Severity LOW or MEDIUM?"}
-    A1 -- no --> H[HUMAN_REQUIRED]
+    F[("Validated finding<br/>(source evidence shows a defect the PR introduced or worsened)")] --> A1{"Severity LOW or MEDIUM?"}
+    A1 -- no --> H["HUMAN_REQUIRED"]
     A1 -- yes --> A2{"Confidence at least 0.90?"}
     A2 -- no --> H
     A2 -- yes --> A3{"Intended behavior clear,<br/>fix local and bounded,<br/>a deterministic check exists?"}
     A3 -- no --> H
     A3 -- yes --> A4{"Protected boundary<br/>involved?"}
     A4 -- yes --> H
-    A4 -- no --> AF[AUTO_FIX]
+    A4 -- no --> AF["AUTO_FIX"]
+    classDef wf fill:#dbeafe,stroke:#1d4ed8,stroke-width:2px,color:#000000
+    classDef py fill:#f3f4f6,stroke:#374151,color:#000000
+    classDef agent fill:#ede9fe,stroke:#6d28d9,color:#000000
+    classDef agentw fill:#ede9fe,stroke:#6d28d9,stroke-width:4px,color:#000000
+    classDef human fill:#ffedd5,stroke:#c2410c,stroke-width:2px,color:#000000
+    classDef rec fill:#dcfce7,stroke:#15803d,color:#000000
+    classDef ext fill:#ccfbf1,stroke:#0f766e,color:#000000
+    class A1,A2,A3,A4,H,AF py
+    class F rec
 ```
 
 Protected categories include architecture, public API and event contracts, schema changes, authentication and
@@ -196,11 +222,22 @@ Add `--detach` to submit without waiting, and follow only your run with `cao wor
 The review never touches your checkout:
 
 ```mermaid
+%%{init: {"theme": "base", "themeCSS": "p, span, div { color: #000000 !important; font-family: arial, helvetica, sans-serif !important; }", "themeVariables": {"fontFamily": "arial, helvetica, sans-serif", "fontSize": "16px", "primaryColor": "#f3f4f6", "primaryTextColor": "#000000", "primaryBorderColor": "#374151", "secondaryColor": "#ffffff", "tertiaryColor": "#ffffff", "textColor": "#000000", "lineColor": "#64748b", "edgeLabelBackground": "#ffffff", "labelBackground": "#ffffff", "clusterBkg": "#f8fafc", "clusterBorder": "#64748b", "titleColor": "#000000", "actorBkg": "#ffffff", "actorBorder": "#374151", "actorTextColor": "#000000", "actorLineColor": "#64748b", "signalColor": "#334155", "signalTextColor": "#000000", "labelBoxBkgColor": "#e2e8f0", "labelBoxBorderColor": "#64748b", "labelTextColor": "#000000", "loopTextColor": "#000000", "noteBkgColor": "#fef9c3", "noteTextColor": "#000000", "noteBorderColor": "#a16207", "transitionColor": "#64748b", "transitionLabelColor": "#000000", "stateLabelColor": "#000000", "stateBkg": "#f3f4f6", "labelColor": "#000000", "compositeBackground": "#f8fafc"}}}%%
 flowchart LR
-    PR["GitHub PR<br/>(may be from a fork)"] --> OS["Private bare object store<br/>for this run"]
+    PR{{"GitHub PR<br/>(may be from a fork)"}} --> OS[("Private bare object store<br/>for this run")]
     OS --> MB["Merge base to<br/>the pinned head"]
     MB --> EX["Export base and head files<br/>as plain data"]
-    EX --> WS["Isolated run workspace"]
+    EX --> WS[("Isolated run workspace")]
+    classDef wf fill:#dbeafe,stroke:#1d4ed8,stroke-width:2px,color:#000000
+    classDef py fill:#f3f4f6,stroke:#374151,color:#000000
+    classDef agent fill:#ede9fe,stroke:#6d28d9,color:#000000
+    classDef agentw fill:#ede9fe,stroke:#6d28d9,stroke-width:4px,color:#000000
+    classDef human fill:#ffedd5,stroke:#c2410c,stroke-width:2px,color:#000000
+    classDef rec fill:#dcfce7,stroke:#15803d,color:#000000
+    classDef ext fill:#ccfbf1,stroke:#0f766e,color:#000000
+    class MB,EX py
+    class OS,WS rec
+    class PR ext
 ```
 
 The PR is fetched into a private bare object store, the merge base is compared with the pinned head, and both trees
@@ -283,16 +320,26 @@ A person decides what reaches the pull request. The workflow never posts anythin
 ### Review and publish a pull request, step by step
 
 ```mermaid
+%%{init: {"theme": "base", "themeCSS": "p, span, div { color: #000000 !important; font-family: arial, helvetica, sans-serif !important; }", "themeVariables": {"fontFamily": "arial, helvetica, sans-serif", "fontSize": "16px", "primaryColor": "#f3f4f6", "primaryTextColor": "#000000", "primaryBorderColor": "#374151", "secondaryColor": "#ffffff", "tertiaryColor": "#ffffff", "textColor": "#000000", "lineColor": "#64748b", "edgeLabelBackground": "#ffffff", "labelBackground": "#ffffff", "clusterBkg": "#f8fafc", "clusterBorder": "#64748b", "titleColor": "#000000", "actorBkg": "#ffffff", "actorBorder": "#374151", "actorTextColor": "#000000", "actorLineColor": "#64748b", "signalColor": "#334155", "signalTextColor": "#000000", "labelBoxBkgColor": "#e2e8f0", "labelBoxBorderColor": "#64748b", "labelTextColor": "#000000", "loopTextColor": "#000000", "noteBkgColor": "#fef9c3", "noteTextColor": "#000000", "noteBorderColor": "#a16207", "transitionColor": "#64748b", "transitionLabelColor": "#000000", "stateLabelColor": "#000000", "stateBkg": "#f3f4f6", "labelColor": "#000000", "compositeBackground": "#f8fafc"}}}%%
 flowchart TD
-    RUN["1. Run source_review"] --> OUT{"2. Run outcome"}
-    OUT -- "failed" --> FAIL["Read failure.json,<br/>start a new run"]
-    OUT -- "completed" --> DRAFT["3. Open review-draft.md:<br/>Needs your decision"]
-    DRAFT --> DEC["4. Decide and edit each finding"]
-    DEC --> PREV["5. Preview: check the summary<br/>and the exact request"]
-    PREV -- "not right" --> DEC
-    PREV -- "right" --> PUB["6. --publish"]
-    PUB --> GH["7. Check the PR on GitHub<br/>and publication.json"]
-    GH --> NEXT["8. New commits on the PR:<br/>start a new run"]
+    RUN[["1. source_review runs<br/>(started by a person)"]] --> OUT{"2. Person checks<br/>the run outcome"}
+    OUT -- "failed" --> FAIL[/"Read failure.json,<br/>start a new run"\]
+    OUT -- "completed" --> DRAFT[/"3. Open review-draft.md:<br/>Needs your decision"\]
+    DRAFT --> DEC[/"4. Decide and edit each finding"\]
+    DEC --> PREV{"5. Preview: are the summary<br/>and the exact request right?"}
+    PREV -- "no" --> DEC
+    PREV -- "yes" --> PUB[/"6. --publish"\]
+    PUB --> GH[/"7. Check the PR on GitHub<br/>and publication.json"\]
+    GH --> NEXT[/"8. New commits on the PR:<br/>start a new run"\]
+    classDef wf fill:#dbeafe,stroke:#1d4ed8,stroke-width:2px,color:#000000
+    classDef py fill:#f3f4f6,stroke:#374151,color:#000000
+    classDef agent fill:#ede9fe,stroke:#6d28d9,color:#000000
+    classDef agentw fill:#ede9fe,stroke:#6d28d9,stroke-width:4px,color:#000000
+    classDef human fill:#ffedd5,stroke:#c2410c,stroke-width:2px,color:#000000
+    classDef rec fill:#dcfce7,stroke:#15803d,color:#000000
+    classDef ext fill:#ccfbf1,stroke:#0f766e,color:#000000
+    class RUN wf
+    class OUT,FAIL,DRAFT,DEC,PREV,PUB,GH,NEXT human
 ```
 
 1. **Run the review** with a fresh run ID (see [Run](#run)). The command follows the run until it finishes, which
@@ -402,14 +449,27 @@ python3 .agentic-sdlc/scripts/publish_source_review.py "$RUN_DIR" --publish
 ```
 
 ```mermaid
+%%{init: {"theme": "base", "themeCSS": "p, span, div { color: #000000 !important; font-family: arial, helvetica, sans-serif !important; }", "themeVariables": {"fontFamily": "arial, helvetica, sans-serif", "fontSize": "16px", "primaryColor": "#f3f4f6", "primaryTextColor": "#000000", "primaryBorderColor": "#374151", "secondaryColor": "#ffffff", "tertiaryColor": "#ffffff", "textColor": "#000000", "lineColor": "#64748b", "edgeLabelBackground": "#ffffff", "labelBackground": "#ffffff", "clusterBkg": "#f8fafc", "clusterBorder": "#64748b", "titleColor": "#000000", "actorBkg": "#ffffff", "actorBorder": "#374151", "actorTextColor": "#000000", "actorLineColor": "#64748b", "signalColor": "#334155", "signalTextColor": "#000000", "labelBoxBkgColor": "#e2e8f0", "labelBoxBorderColor": "#64748b", "labelTextColor": "#000000", "loopTextColor": "#000000", "noteBkgColor": "#fef9c3", "noteTextColor": "#000000", "noteBorderColor": "#a16207", "transitionColor": "#64748b", "transitionLabelColor": "#000000", "stateLabelColor": "#000000", "stateBkg": "#f3f4f6", "labelColor": "#000000", "compositeBackground": "#f8fafc"}}}%%
 flowchart LR
-    DR["review-draft.md<br/>(edited by a person)"] --> PARSE["Strict parse"]
+    CMD[/"Person runs<br/>publish_source_review.py"\] --> PARSE["Strict parse"]
+    DR[("review-draft.md<br/>(edited by a person)")] --> PARSE
     PARSE --> PR{"PR head or base<br/>moved?"}
     PR -- no --> LOC["Check each location<br/>against GitHub's current diff"]
     PR -- yes --> CUR["Per finding: are its lines<br/>unchanged at the new head?"]
     CUR --> LOC
-    LOC --> REVW["One atomic COMMENT review:<br/>general comment + comments beside the code"]
-    REVW --> REC["publication.json receipt"]
+    LOC --> REVW{{"GitHub: one atomic COMMENT review,<br/>general comment + comments beside the code"}}
+    REVW --> REC[("publication.json receipt")]
+    classDef wf fill:#dbeafe,stroke:#1d4ed8,stroke-width:2px,color:#000000
+    classDef py fill:#f3f4f6,stroke:#374151,color:#000000
+    classDef agent fill:#ede9fe,stroke:#6d28d9,color:#000000
+    classDef agentw fill:#ede9fe,stroke:#6d28d9,stroke-width:4px,color:#000000
+    classDef human fill:#ffedd5,stroke:#c2410c,stroke-width:2px,color:#000000
+    classDef rec fill:#dcfce7,stroke:#15803d,color:#000000
+    classDef ext fill:#ccfbf1,stroke:#0f766e,color:#000000
+    class PARSE,PR,LOC,CUR py
+    class DR,REC rec
+    class CMD human
+    class REVW ext
 ```
 
 Before posting, the tool checks every location against GitHub's own diff for the PR (`pulls/{n}/files`). A location
@@ -455,15 +515,27 @@ finding; only a new review run can judge that.
 A development agent should treat the artifact this way:
 
 ```mermaid
+%%{init: {"theme": "base", "themeCSS": "p, span, div { color: #000000 !important; font-family: arial, helvetica, sans-serif !important; }", "themeVariables": {"fontFamily": "arial, helvetica, sans-serif", "fontSize": "16px", "primaryColor": "#f3f4f6", "primaryTextColor": "#000000", "primaryBorderColor": "#374151", "secondaryColor": "#ffffff", "tertiaryColor": "#ffffff", "textColor": "#000000", "lineColor": "#64748b", "edgeLabelBackground": "#ffffff", "labelBackground": "#ffffff", "clusterBkg": "#f8fafc", "clusterBorder": "#64748b", "titleColor": "#000000", "actorBkg": "#ffffff", "actorBorder": "#374151", "actorTextColor": "#000000", "actorLineColor": "#64748b", "signalColor": "#334155", "signalTextColor": "#000000", "labelBoxBkgColor": "#e2e8f0", "labelBoxBorderColor": "#64748b", "labelTextColor": "#000000", "loopTextColor": "#000000", "noteBkgColor": "#fef9c3", "noteTextColor": "#000000", "noteBorderColor": "#a16207", "transitionColor": "#64748b", "transitionLabelColor": "#000000", "stateLabelColor": "#000000", "stateBkg": "#f3f4f6", "labelColor": "#000000", "compositeBackground": "#f8fafc"}}}%%
 flowchart TD
-    R["code-review.json"] --> C{"status REVIEWED and<br/>checkout matches snapshot.head_sha?"}
+    R[("code-review.json")] --> C{"status REVIEWED and<br/>checkout matches snapshot.head_sha?"}
     C -- no --> X["Do not use it:<br/>start a fresh run"]
-    C -- yes --> Q{Queue}
-    Q -- AUTO_FIX --> F["Bounded fix, verified<br/>in the development workflow"]
-    Q -- HUMAN_REQUIRED --> HU["A person decides"]
+    C -- yes --> Q{"Queue"}
+    Q -- AUTO_FIX --> F(["Bounded fix by a development agent,<br/>verified in the development workflow"])
+    Q -- HUMAN_REQUIRED --> HU[/"A person decides"\]
     F --> E{"Verified and<br/>still in scope?"}
     E -- no --> HU
     E -- yes --> CM["Commit, then run a new review<br/>against the new PR head"]
+    classDef wf fill:#dbeafe,stroke:#1d4ed8,stroke-width:2px,color:#000000
+    classDef py fill:#f3f4f6,stroke:#374151,color:#000000
+    classDef agent fill:#ede9fe,stroke:#6d28d9,color:#000000
+    classDef agentw fill:#ede9fe,stroke:#6d28d9,stroke-width:4px,color:#000000
+    classDef human fill:#ffedd5,stroke:#c2410c,stroke-width:2px,color:#000000
+    classDef rec fill:#dcfce7,stroke:#15803d,color:#000000
+    classDef ext fill:#ccfbf1,stroke:#0f766e,color:#000000
+    class C,X,Q,E,CM py
+    class F agentw
+    class R rec
+    class HU human
 ```
 
 1. Require `status == REVIEWED`, assess the coverage gaps, and confirm the checkout matches `snapshot.head_sha`.

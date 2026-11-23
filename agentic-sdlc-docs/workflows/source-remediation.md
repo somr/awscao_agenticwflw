@@ -22,24 +22,41 @@ person reviews the result, then runs a separate command that can push the verifi
 
 ## How it works
 
+Shapes and colours show who does each step: see [Reading the diagrams](../architecture.md#reading-the-diagrams).
+
 ```mermaid
+%%{init: {"theme": "base", "themeCSS": "p, span, div { color: #000000 !important; font-family: arial, helvetica, sans-serif !important; }", "themeVariables": {"fontFamily": "arial, helvetica, sans-serif", "fontSize": "16px", "primaryColor": "#f3f4f6", "primaryTextColor": "#000000", "primaryBorderColor": "#374151", "secondaryColor": "#ffffff", "tertiaryColor": "#ffffff", "textColor": "#000000", "lineColor": "#64748b", "edgeLabelBackground": "#ffffff", "labelBackground": "#ffffff", "clusterBkg": "#f8fafc", "clusterBorder": "#64748b", "titleColor": "#000000", "actorBkg": "#ffffff", "actorBorder": "#374151", "actorTextColor": "#000000", "actorLineColor": "#64748b", "signalColor": "#334155", "signalTextColor": "#000000", "labelBoxBkgColor": "#e2e8f0", "labelBoxBorderColor": "#64748b", "labelTextColor": "#000000", "loopTextColor": "#000000", "noteBkgColor": "#fef9c3", "noteTextColor": "#000000", "noteBorderColor": "#a16207", "transitionColor": "#64748b", "transitionLabelColor": "#000000", "stateLabelColor": "#000000", "stateBkg": "#f3f4f6", "labelColor": "#000000", "compositeBackground": "#f8fafc"}}}%%
 flowchart TD
+    START[/"Person starts source_remediate<br/>with an optional selection"\] --> A
     A["Check checkout, review evidence,<br/>selection and trusted tooling"] --> S{"Eligible findings<br/>selected?"}
-    S -- no --> NC[NO_CHANGES]
+    S -- no --> NC[("NO_CHANGES")]
     S -- yes --> B["Branch at the reviewed head"]
     B --> BV["Baseline verification"]
-    BV -- fails --> BL[BLOCKED]
-    BV -- passes --> R["Remediator fixes the<br/>pending findings"]
+    BV -- fails --> BL[("BLOCKED")]
+    BV -- passes --> R(["Remediator fixes the<br/>pending findings"])
     R -- "changed nothing" --> ESC["Pending findings become<br/>HUMAN_REQUIRED"]
     ESC --> BRIEF
-    R -- "changed source" --> C["Python commits inside the roots<br/>and verifies"]
+    R -- "changed source" --> C["Commit inside the roots<br/>and verify"]
     C -- fails --> BL
-    C -- passes --> FR["Independent fix reviewer assesses<br/>every selected finding and the PR diff"]
-    FR -- "regression, scope violation,<br/>reopened fix" --> BL
-    FR --> RT{"Unresolved, retry eligible,<br/>new next step, rounds left?"}
+    C -- passes --> FR(["Independent fix reviewer assesses<br/>every selected finding and the PR diff"])
+    FR --> FD{"Regression, scope violation<br/>or reopened fix?"}
+    FD -- yes --> BL
+    FD -- no --> RT{"Unresolved, retry eligible,<br/>new next step, rounds left?"}
     RT -- yes --> R
-    RT -- no --> BRIEF["Human Review Brief<br/>AWAITING_HUMAN_REVIEW"]
-    BRIEF --> P["Person reviews, then optionally runs<br/>the publisher: push and done replies"]
+    RT -- no --> BRIEF[("Human Review Brief<br/>AWAITING_HUMAN_REVIEW")]
+    BRIEF -.-> P[/"Person reviews, then optionally runs<br/>the publisher: push and done replies"\]
+    classDef wf fill:#dbeafe,stroke:#1d4ed8,stroke-width:2px,color:#000000
+    classDef py fill:#f3f4f6,stroke:#374151,color:#000000
+    classDef agent fill:#ede9fe,stroke:#6d28d9,color:#000000
+    classDef agentw fill:#ede9fe,stroke:#6d28d9,stroke-width:4px,color:#000000
+    classDef human fill:#ffedd5,stroke:#c2410c,stroke-width:2px,color:#000000
+    classDef rec fill:#dcfce7,stroke:#15803d,color:#000000
+    classDef ext fill:#ccfbf1,stroke:#0f766e,color:#000000
+    class A,S,B,BV,ESC,C,FD,RT py
+    class FR agent
+    class R agentw
+    class NC,BL,BRIEF rec
+    class START,P human
 ```
 
 1. **Check.** Python requires a clean checkout with no untracked files and an empty index, takes a lock on the
@@ -145,21 +162,25 @@ If the run stops before its records directory exists, the manifest and brief are
 manifest state moves like this:
 
 ```mermaid
+%%{init: {"theme": "base", "themeCSS": "p, span, div { color: #000000 !important; font-family: arial, helvetica, sans-serif !important; }", "themeVariables": {"fontFamily": "arial, helvetica, sans-serif", "fontSize": "16px", "primaryColor": "#f3f4f6", "primaryTextColor": "#000000", "primaryBorderColor": "#374151", "secondaryColor": "#ffffff", "tertiaryColor": "#ffffff", "textColor": "#000000", "lineColor": "#64748b", "edgeLabelBackground": "#ffffff", "labelBackground": "#ffffff", "clusterBkg": "#f8fafc", "clusterBorder": "#64748b", "titleColor": "#000000", "actorBkg": "#ffffff", "actorBorder": "#374151", "actorTextColor": "#000000", "actorLineColor": "#64748b", "signalColor": "#334155", "signalTextColor": "#000000", "labelBoxBkgColor": "#e2e8f0", "labelBoxBorderColor": "#64748b", "labelTextColor": "#000000", "loopTextColor": "#000000", "noteBkgColor": "#fef9c3", "noteTextColor": "#000000", "noteBorderColor": "#a16207", "transitionColor": "#64748b", "transitionLabelColor": "#000000", "stateLabelColor": "#000000", "stateBkg": "#f3f4f6", "labelColor": "#000000", "compositeBackground": "#f8fafc"}}}%%
 stateDiagram-v2
-    [*] --> READY
-    READY --> NO_CHANGES
-    READY --> REMEDIATING
-    REMEDIATING --> VERIFIED
-    VERIFIED --> AGENT_REVIEWING
-    AGENT_REVIEWING --> REMEDIATING
-    AGENT_REVIEWING --> AWAITING_HUMAN_REVIEW
-    REMEDIATING --> AWAITING_HUMAN_REVIEW
+    [*] --> READY : person starts the run
+    READY --> NO_CHANGES : no eligible finding selected
+    READY --> REMEDIATING : baseline verification passes
+    REMEDIATING --> VERIFIED : remediator changed source, verification passes
+    VERIFIED --> AGENT_REVIEWING : fix reviewer assesses
+    AGENT_REVIEWING --> REMEDIATING : retry with a new next step
+    AGENT_REVIEWING --> AWAITING_HUMAN_REVIEW : nothing left to retry
+    REMEDIATING --> AWAITING_HUMAN_REVIEW : remediator changed nothing
     READY --> BLOCKED
     REMEDIATING --> BLOCKED
     AGENT_REVIEWING --> BLOCKED
     READY --> FAILED
     REMEDIATING --> FAILED
     AGENT_REVIEWING --> FAILED
+    AWAITING_HUMAN_REVIEW --> [*] : person reviews, optionally publishes
+    classDef human fill:#ffedd5,stroke:#c2410c,stroke-width:2px,color:#000000
+    class AWAITING_HUMAN_REVIEW human
 ```
 
 `AWAITING_HUMAN_REVIEW` does not mean every finding was fixed: read each resolution and `publication_safe`. `FIXED`

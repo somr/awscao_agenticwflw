@@ -20,29 +20,38 @@ results and approval are in the [Delivery guide](delivery.md).
 
 ## How it works
 
+Shapes and colours show who does each step: see [Reading the diagrams](../architecture.md#reading-the-diagrams).
+
 ```mermaid
+%%{init: {"theme": "base", "themeCSS": "p, span, div { color: #000000 !important; font-family: arial, helvetica, sans-serif !important; }", "themeVariables": {"fontFamily": "arial, helvetica, sans-serif", "fontSize": "16px", "primaryColor": "#f3f4f6", "primaryTextColor": "#000000", "primaryBorderColor": "#374151", "secondaryColor": "#ffffff", "tertiaryColor": "#ffffff", "textColor": "#000000", "lineColor": "#64748b", "edgeLabelBackground": "#ffffff", "labelBackground": "#ffffff", "clusterBkg": "#f8fafc", "clusterBorder": "#64748b", "titleColor": "#000000", "actorBkg": "#ffffff", "actorBorder": "#374151", "actorTextColor": "#000000", "actorLineColor": "#64748b", "signalColor": "#334155", "signalTextColor": "#000000", "labelBoxBkgColor": "#e2e8f0", "labelBoxBorderColor": "#64748b", "labelTextColor": "#000000", "loopTextColor": "#000000", "noteBkgColor": "#fef9c3", "noteTextColor": "#000000", "noteBorderColor": "#a16207", "transitionColor": "#64748b", "transitionLabelColor": "#000000", "stateLabelColor": "#000000", "stateBkg": "#f3f4f6", "labelColor": "#000000", "compositeBackground": "#f8fafc"}}}%%
 sequenceDiagram
-    participant P as Python
-    participant S as Code Supervisor
-    participant W1 as Worker A (own worktree)
-    participant W2 as Worker B (own worktree)
-    participant I as Integrator
-    P->>S: approved plan and the catalog of workers and skills
-    S-->>P: assignments with depends_on and owns (JSON)
-    P->>P: validate the task graph and compute the waves
-    loop each wave
-        par tasks of the wave
-            P->>W1: assignment, results of its dependencies, required skill text
-            W1-->>P: completion summary
-        and
-            P->>W2: assignment, results of its dependencies, required skill text
-            W2-->>P: completion summary
-        end
-        P->>P: commit each task, merge the commits in task order
+    box rgb(229, 231, 235) Python workflow, deterministic
+        participant P as Python
     end
-    P->>I: all assignments and results
-    I-->>P: completion of the whole feature
-    P->>P: commit integration, then verify with the union of the suites
+    box rgb(237, 233, 254) Agents, LLM
+        participant S as Code Supervisor (read-only)
+        participant W1 as Worker A (own worktree, writes source)
+        participant W2 as Worker B (own worktree, writes source)
+        participant I as Integrator (writes source)
+    end
+    rect rgb(255, 255, 255)
+        P->>S: approved plan and the catalog of workers and skills
+        S-->>P: assignments with depends_on and owns (JSON)
+        P->>P: validate the task graph and compute the waves
+        loop each wave
+            par tasks of the wave
+                P->>W1: assignment, results of its dependencies, required skill text
+                W1-->>P: completion summary
+            and
+                P->>W2: assignment, results of its dependencies, required skill text
+                W2-->>P: completion summary
+            end
+            P->>P: commit each task, merge the commits in task order
+        end
+        P->>I: all assignments and results
+        I-->>P: completion of the whole feature
+        P->>P: commit integration, then verify with the union of the suites
+    end
 ```
 
 This is model-directed allocation with deterministic execution, not delegation between agents. No agent can
@@ -100,16 +109,25 @@ remaining work. The other stop reasons are in the [Delivery guide](delivery.md#w
 ## Choosing what to add
 
 ```mermaid
+%%{init: {"theme": "base", "themeCSS": "p, span, div { color: #000000 !important; font-family: arial, helvetica, sans-serif !important; }", "themeVariables": {"fontFamily": "arial, helvetica, sans-serif", "fontSize": "16px", "primaryColor": "#f3f4f6", "primaryTextColor": "#000000", "primaryBorderColor": "#374151", "secondaryColor": "#ffffff", "tertiaryColor": "#ffffff", "textColor": "#000000", "lineColor": "#64748b", "edgeLabelBackground": "#ffffff", "labelBackground": "#ffffff", "clusterBkg": "#f8fafc", "clusterBorder": "#64748b", "titleColor": "#000000", "actorBkg": "#ffffff", "actorBorder": "#374151", "actorTextColor": "#000000", "actorLineColor": "#64748b", "signalColor": "#334155", "signalTextColor": "#000000", "labelBoxBkgColor": "#e2e8f0", "labelBoxBorderColor": "#64748b", "labelTextColor": "#000000", "loopTextColor": "#000000", "noteBkgColor": "#fef9c3", "noteTextColor": "#000000", "noteBorderColor": "#a16207", "transitionColor": "#64748b", "transitionLabelColor": "#000000", "stateLabelColor": "#000000", "stateBkg": "#f3f4f6", "labelColor": "#000000", "compositeBackground": "#f8fafc"}}}%%
 flowchart TD
-    N["Delivery needs new expertise"] --> Q1{"Are instructions<br/>all that is missing?"}
-    Q1 -- yes --> SK["Add a skill"]
+    N[/"Maintainer: Delivery needs new expertise"\] --> Q1{"Are instructions<br/>all that is missing?"}
+    Q1 -- yes --> SK[/"Add a skill"\]
     Q1 -- no --> Q2{"Does it need a different role<br/>or a narrower write scope?"}
-    Q2 -- yes --> SP["Add a specialist profile"]
+    Q2 -- yes --> SP[/"Add a specialist profile"\]
     Q2 -- no --> Q3{"Does it need a new toolchain<br/>to verify the result?"}
-    Q3 -- yes --> TC["Add a verification toolchain"]
+    Q3 -- yes --> TC[/"Add a verification toolchain"\]
     Q3 -- no --> Q4{"Does it need writes outside the source roots<br/>or authority over an external system?"}
-    Q4 -- yes --> PM["Extend the execution boundary"]
-    Q4 -- no --> RG["Adjust the registry only"]
+    Q4 -- yes --> PM[/"Extend the execution boundary"\]
+    Q4 -- no --> RG[/"Adjust the registry only"\]
+    classDef wf fill:#dbeafe,stroke:#1d4ed8,stroke-width:2px,color:#000000
+    classDef py fill:#f3f4f6,stroke:#374151,color:#000000
+    classDef agent fill:#ede9fe,stroke:#6d28d9,color:#000000
+    classDef agentw fill:#ede9fe,stroke:#6d28d9,stroke-width:4px,color:#000000
+    classDef human fill:#ffedd5,stroke:#c2410c,stroke-width:2px,color:#000000
+    classDef rec fill:#dcfce7,stroke:#15803d,color:#000000
+    classDef ext fill:#ccfbf1,stroke:#0f766e,color:#000000
+    class N,Q1,Q2,Q3,Q4,SK,SP,TC,PM,RG human
 ```
 
 Skills are the lightest option and usually enough, because ordinary source work can share one worker's

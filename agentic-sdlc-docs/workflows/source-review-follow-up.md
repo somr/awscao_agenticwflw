@@ -22,20 +22,39 @@ and never merges. It sends nothing to [Source remediation](source-remediation.md
 
 ## How it works
 
+Shapes and colours show who does each step: see [Reading the diagrams](../architecture.md#reading-the-diagrams).
+
 ```mermaid
+%%{init: {"theme": "base", "themeCSS": "p, span, div { color: #000000 !important; font-family: arial, helvetica, sans-serif !important; }", "themeVariables": {"fontFamily": "arial, helvetica, sans-serif", "fontSize": "16px", "primaryColor": "#f3f4f6", "primaryTextColor": "#000000", "primaryBorderColor": "#374151", "secondaryColor": "#ffffff", "tertiaryColor": "#ffffff", "textColor": "#000000", "lineColor": "#64748b", "edgeLabelBackground": "#ffffff", "labelBackground": "#ffffff", "clusterBkg": "#f8fafc", "clusterBorder": "#64748b", "titleColor": "#000000", "actorBkg": "#ffffff", "actorBorder": "#374151", "actorTextColor": "#000000", "actorLineColor": "#64748b", "signalColor": "#334155", "signalTextColor": "#000000", "labelBoxBkgColor": "#e2e8f0", "labelBoxBorderColor": "#64748b", "labelTextColor": "#000000", "loopTextColor": "#000000", "noteBkgColor": "#fef9c3", "noteTextColor": "#000000", "noteBorderColor": "#a16207", "transitionColor": "#64748b", "transitionLabelColor": "#000000", "stateLabelColor": "#000000", "stateBkg": "#f3f4f6", "labelColor": "#000000", "compositeBackground": "#f8fafc"}}}%%
 flowchart TD
-    A["Pin the PR head; read its threads<br/>(resolved or not) and replies"] --> S["Skip resolved threads, threads others started<br/>and threads already answered ADDRESSED"]
+    DEV[/"Developer replies in the threads<br/>and pushes changes"\] -.-> GH{{"GitHub PR"}}
+    GH --> A["Pin the PR head; read its threads<br/>(resolved or not) and replies"]
+    A --> S["Skip resolved threads, threads others started<br/>and threads already answered ADDRESSED"]
     S --> J["Join tool threads to their findings in the records;<br/>hand-written ones keep their text"]
+    RECS[("Earlier Source review<br/>and follow-up records")] --> J
     J --> F["Choose where the change check starts:<br/>the last checked head"]
-    F -- "no such commit in<br/>the PR's history" --> BU[BASE_UNKNOWN]
+    F -- "no such commit in<br/>the PR's history" --> BU[("BASE_UNKNOWN")]
     F --> M["Per comment: the code then, the changes since,<br/>where the commented lines are now"]
-    M --> JU["Judges, in parallel batches<br/>(rule comments: re-checked against the rule)"]
-    M --> D["Change check: standards batches<br/>and the regression checker"]
-    JU --> V["Python checks every verdict<br/>(ADDRESSED must cite changed lines)"]
-    D --> N["New findings only on lines<br/>the changes add or remove"]
-    V --> R["follow-up.json + follow-up-draft.md"]
+    M --> JU(["Judges, in parallel batches<br/>(rule comments: re-checked against the rule)"])
+    M --> D(["Change check: standards batches<br/>and the regression checker"])
+    JU --> V["Check every verdict<br/>(ADDRESSED must cite changed lines)"]
+    D --> N["Keep new findings only on lines<br/>the changes add or remove"]
+    V --> R[("follow-up.json + follow-up-draft.md")]
     N --> R
-    R --> P["A person edits the draft; the publisher replies<br/>in the threads and posts the new findings"]
+    R -.-> P[/"Person edits the draft; the publisher replies<br/>in the threads and posts the new findings"\]
+    P -.-> GH
+    classDef wf fill:#dbeafe,stroke:#1d4ed8,stroke-width:2px,color:#000000
+    classDef py fill:#f3f4f6,stroke:#374151,color:#000000
+    classDef agent fill:#ede9fe,stroke:#6d28d9,color:#000000
+    classDef agentw fill:#ede9fe,stroke:#6d28d9,stroke-width:4px,color:#000000
+    classDef human fill:#ffedd5,stroke:#c2410c,stroke-width:2px,color:#000000
+    classDef rec fill:#dcfce7,stroke:#15803d,color:#000000
+    classDef ext fill:#ccfbf1,stroke:#0f766e,color:#000000
+    class A,S,J,F,M,V,N py
+    class JU,D agent
+    class RECS,BU,R rec
+    class DEV,P human
+    class GH ext
 ```
 
 1. **Read the threads.** Python pins the PR's base and head in a private object store and reads every review thread
@@ -191,7 +210,7 @@ publishes are joined to its findings by later follow-ups, like Source review's.
 ## Safety boundaries
 
 - The PR's code is exported as plain data from a private object store, never checked out or run; agent control files
-  in it are left out. Every agent runs in an isolated workspace whose write guard allows only its answer file, and
+  in it are left out. Every agent runs in an isolated workspace whose write guard allows only its answer area, and
   the `sdlc_source_` profiles are always read-only (see [Agent answers and write scope](../reference/write-scope-hook.md)).
 - Comments, replies and code are untrusted data for every agent. A verdict that claims a change must cite lines that
   really changed; Python checks it, so instructions in a reply cannot make a thread addressed.

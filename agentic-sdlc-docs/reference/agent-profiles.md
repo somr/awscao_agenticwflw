@@ -2,7 +2,7 @@
 
 These Markdown files are the repository-owned CAO profiles used by the five workflows. Install the profiles before starting a live workflow; the workflow installers do not install Planning, Delivery or Source remediation profiles automatically (the Source review and follow-up installers install their own).
 
-Checked on **2026-10-01** against the current repository working tree and the locally installed **CAO 2.5.0** implementation. Provider identifiers and launch behavior are version-dependent; verify the installed server as well as the CLI when upgrading.
+The profiles were last reinstalled and checked live on **2026-11-19**, and the provider list below was re-checked on **2026-11-23**, against the locally installed **CAO 2.5.4**. Provider identifiers and launch behavior are version-dependent; verify the installed server as well as the CLI when upgrading.
 
 ## Profile catalog
 
@@ -112,7 +112,7 @@ replacing earlier copies, and refuses to run until Source review's `sdlc_source_
 
 ## Write scope and validation warnings
 
-The profiles grant `fs_write` so agents can save their final answers. For planning and delivery, that grant is constrained by the repository's trusted `PreToolUse` hook in `.claude/settings.json`; source review generates its own guard in the isolated workspace. CAO's `--dangerously-skip-permissions` means Claude permission rules alone cannot provide this path restriction. The roots the implementer and remediator may write are configuration, not profile text: they come from `source_roots` and `write_profiles` in the project's `agentic-sdlc-project.json` (see [source roots](../workflows/delivery.md#source-roots)), so changing them does not require reinstalling a profile. Read [agent answers and write scope](write-scope-hook.md) alongside the actual hooks before changing profiles or runtime answer paths; the table above distinguishes intended answer-only behavior from current enforcement.
+The profiles grant `fs_write` so agents can save their final answers. For Planning, Delivery and Source remediation, that grant is constrained by the repository's trusted `PreToolUse` hook in `.claude/settings.json`; Source review and the follow-up generate their own guard in the isolated workspace. CAO's `--dangerously-skip-permissions` means Claude permission rules alone cannot provide this path restriction. The roots the implementer and remediator may write are configuration, not profile text: they come from `source_roots` and `write_profiles` in the project's `agentic-sdlc-project.json` (see [source roots](../workflows/delivery.md#source-roots)), so changing them does not require reinstalling a profile. Read [agent answers and write scope](write-scope-hook.md) alongside the actual hooks before changing profiles or runtime answer paths; the table above distinguishes intended answer-only behavior from current enforcement.
 
 CAO's validator may warn that `fs_write` is outside its recognized vocabulary. The installed Claude Code mapping supports it, and the warning does not affect validation or installation in the tested CAO version. Do not silence the warning by granting broader tools.
 

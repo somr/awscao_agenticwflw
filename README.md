@@ -2,7 +2,7 @@
 
 This repository is a learning and validation project for an agentic software-development lifecycle built on AWS Labs CLI Agent Orchestrator (CAO). The maintained implementation lives under [.agentic-sdlc/](.agentic-sdlc/).
 
-Current repository capabilities (2026-11-18):
+Current repository capabilities (2026-11-19):
 
 - Planning (`sdlc_dev_plan`) retrieves and normalizes requirements, analyses the repository, authors a Development Plan, and performs an independent plan review before human approval. It supports developer guidance, review history, and warm starts from eligible non-converged candidates.
 - Delivery (`sdlc_deliver`) implements an approved plan, runs configured verification commands, performs independent PR review and up to three remediation rounds, and prepares a human review package. Hybrid mode is the default: a supervisor assigns tasks to registered workers, independent tasks run at the same time in separate Git worktrees, and an integration pass follows. Single-implementer mode is also available. A run that ends `BLOCKED` can be resumed after a fix, keeping the tasks it finished. With project rules, the agents that write code get the rules for their files and standards reviewers check the added code against them.
@@ -16,7 +16,7 @@ The workflow source is modular. Installation copies it into a frozen, read-only 
 
 ## Quick start
 
-Use Python 3.14 or newer, Git, the `cao` CLI, and a configured `claude_code` provider. The [profile guide](agentic-sdlc-docs/reference/agent-profiles.md) records checks against locally installed CAO 2.5.0. Run the commands below from the repository root, with paths accessible on the CAO server host. Keep the repository's [Claude hook configuration](.claude/settings.json) and [write-scope hook](.claude/hooks/restrict-write-scope.py) in place.
+Use Python 3.14 or newer, Git, the `cao` CLI, and a configured `claude_code` provider. The commands in these guides call `python3`; if your system `python3` is older, activate a 3.14 virtual environment first (for example `source .venv/bin/activate`). The workflows and guides are checked against locally installed CAO 2.5.4. Run the commands below from the repository root, with paths accessible on the CAO server host. Keep the repository's [Claude hook configuration](.claude/settings.json) and [write-scope hook](.claude/hooks/restrict-write-scope.py) in place.
 
 Start the server in a separate terminal:
 
@@ -61,7 +61,7 @@ python3 .agentic-sdlc/scripts/approve_plan.py --repository-root "$PWD" --ticket-
   --decision APPROVED --approved-by "<your name>" --reference "<ticket or review link>"
 ```
 
-Install the four delivery profiles, then the workflow:
+Install the five delivery profiles, then the workflow:
 
 ```bash
 for profile in code-supervisor implementer pr-reviewer standards-reviewer remediator; do
@@ -110,6 +110,21 @@ verifies each batch and independently reviews the result. Records use
 `agentic-sdlc-records/source-remediation/pr-<number>-<run-id>/`. After reviewing the fixes, use the separate
 publisher to optionally push the verified commit and post GitHub done replies.
 
+After the developer answers the published comments and pushes changes, the
+[`source_followup` workflow](agentic-sdlc-docs/workflows/source-review-follow-up.md) judges whether each comment
+was addressed and reviews the changes since. Install it after Source review, whose standards profile it reuses; its
+installer adds its own two profiles:
+
+```bash
+bash .agentic-sdlc/cao/workflows/install_source_followup.sh "$PWD"
+cao workflow run source_followup --run-id followup-pr42-1 \
+  --input repository_root="$PWD" \
+  --input pr_url=https://github.com/OWNER/REPO/pull/42
+```
+
+Results go to `agentic-sdlc-records/source-review/<repo>-pr<N>/followup-<run-id>/`; a person edits the drafted
+replies and posts them with a separate command.
+
 ## Configure for your project
 
 The sample application lives under `app/`. `.agentic-sdlc/` is common to every project; what differs per project lives in [`agentic-sdlc-project.json`](agentic-sdlc-project.json) at the repository root:
@@ -137,7 +152,7 @@ Project-file, registry, skill and contract edits are read from the repository on
 | `agentic-sdlc-docs/` | Operating guides, references and dated verification records |
 | `agentic-sdlc-local-inputs/` | Local requirements and source-review fixtures; demonstration records |
 | `agentic-sdlc-records/<ticket>/` | Durable plans, approval records, delivery evidence and non-converged candidates |
-| `agentic-sdlc-records/source-review/`, `source-remediation/` | Source review results (report, comments, editable draft, publication receipt) and Source remediation records |
+| `agentic-sdlc-records/source-review/`, `source-remediation/` | Source review results (report, comments, editable draft, publication receipt), follow-up results (`followup-<run-id>/` beside them) and Source remediation records |
 | `.agentic-sdlc/runtime/` | Detailed per-run evidence, ignored by Git |
 | `app/` | Python payment-service example |
 | `tests/` | Workflow, integration, packaging and hook tests |
@@ -149,7 +164,7 @@ python3 -m unittest discover -s tests -v
 python3 -m unittest discover -t app -s app/tests -v
 ```
 
-These tests simulate agent responses and CAO transport; local HTTP fixtures need socket access. Real CAO/provider checks are recorded separately in the [verification records](agentic-sdlc-docs/README.md#verification-records), including the latest [delivery resume check](agentic-sdlc-docs/verification/delivery-resume-live.md).
+These tests simulate agent responses and CAO transport; local HTTP fixtures need socket access. Real CAO/provider checks are recorded separately in the [verification records](agentic-sdlc-docs/README.md#verification-records), including the latest [agent settings check](agentic-sdlc-docs/verification/agent-settings-live.md).
 
 ## Current limits and planned work
 

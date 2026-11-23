@@ -125,7 +125,7 @@ still controls the destination. The equivalent Python installer also supports
 
 The shared installer builds the entry, validates it as a temporary candidate, writes the library (or verifies an
 existing one with the same id), and then promotes the entry. `--library-root` moves the libraries (default:
-`sdlc-lib` beside the workflow folder). Planning, Delivery and Source remediation keep the previous installed file as `.bak`.
+`sdlc-lib` beside the workflow folder). Planning, Delivery, Source remediation and the follow-up keep the previous installed file as `.bak`.
 Source remediation requires its two profiles to be installed explicitly; see its [guide](workflows/source-remediation.md).
 The follow-up installs its own two profiles and needs Source review's standards profile; see its [guide](workflows/source-review-follow-up.md).
 Source Review retains its stricter existing refusal to replace an installed workflow
@@ -207,10 +207,11 @@ the `sdlc_standards_reviewer` profile.
 
 ## Tests
 
-Run the full suite from the repository root:
+Run the full suite from the repository root with Python 3.14 as `python3` (for example after
+`source .venv/bin/activate`; an older `python3` fails the project-rules tests):
 
 ```bash
-.venv/bin/python -m unittest discover -s tests -v
+python3 -m unittest discover -s tests -v
 ```
 
 The tests import the modules directly; the installed library is those files byte for byte. The packaging tests
@@ -221,7 +222,7 @@ an isolated interpreter, the `step()` checks CAO's linter no longer sees, exact 
 collision/failure handling, including a library that is never replaced. Local HTTP fixture tests require socket
 access.
 
-Further suites cover the write-scope hook (including the configurable source roots, and a parity test that runs the workflow's validator and the hook's copy over one corpus), non-converged planning, developer guidance, warm start, reviewer history, hybrid delivery with parallel worktree waves, Delivery resume, Source remediation and project rules (parsing, batching, per-file verdicts, both workflows' standards reviews). The integration tests use real Git commits and application verification
+Further suites cover the write-scope hook (including the configurable source roots, and a parity test that runs the workflow's validator and the hook's copy over one corpus), non-converged planning, developer guidance, warm start, reviewer history, hybrid delivery with parallel worktree waves, Delivery resume, Source remediation, the follow-up on review comments, agent settings and project rules (parsing, batching, per-file verdicts, both workflows' standards reviews). The integration tests use real Git commits and application verification
 subprocesses, with only agent responses/CAO transport simulated. They cover planning
 JSON repair and plan revision, digest-bound approval, delivery verification repair,
 automatic remediation, protected findings, re-review and human handoff.

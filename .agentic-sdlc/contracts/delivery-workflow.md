@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Implement an approved Development Plan, verify the implementation, create a pull request, reduce routine review noise through agentic review/remediation, and present a focused review package to the human reviewer for final approval.
+Implement an approved Development Plan, verify the implementation, prepare a local pull request, reduce routine review noise through agentic review/remediation, and present a focused review package to the human reviewer for final approval.
 
 ## Required inputs
 
@@ -27,7 +27,7 @@ Implement an approved Development Plan, verify the implementation, create a pull
 2. Implement independent tasks in parallel where safe.
 3. Integrate all changes into a coherent candidate implementation.
 4. Run developer verification: build, lint/static checks, unit/integration tests as applicable.
-5. Create or update the pull request.
+5. Write the local pull-request artifacts (title, body and diff). Pushing, opening a remote pull request and merging are outside this workflow.
 6. Perform independent read-only PR review against requirements, plan, repository conventions and test evidence; when the project declares rules, standards reviewers check the added code against them in the same round, with a verdict per rule and changed file.
 7. Adjudicate and classify findings under `../policies/pr-review.md`.
 8. Automatically remediate only eligible Low/Medium findings.
@@ -37,7 +37,7 @@ Implement an approved Development Plan, verify the implementation, create a pull
 12. Stop autonomous remediation when convergence limits are reached and escalate remaining findings.
 13. Produce the Human Review Brief using `../templates/human-review-brief.md`.
 14. Wait for human PR review and final approval.
-15. Route human review comments through the same triage/remediation policy, while preserving explicit requests for developer/human judgment.
+15. Human review comments are triaged by people under the same policy, preserving explicit requests for developer/human judgment; the workflow does not process them automatically.
 
 ## Hybrid implementation execution
 
@@ -60,7 +60,7 @@ verification suites; missing tooling is a verification failure.
 
 ## Required outputs
 
-- Pull request reference.
+- Local pull-request artifacts (title, body and diff).
 - Current PR HEAD SHA.
 - Verification/test evidence.
 - Structured agent review findings, including project rule findings, suggestions and per-file rule verdicts when the project declares rules.
@@ -71,11 +71,13 @@ verification suites; missing tooling is a verification failure.
 
 ## States
 
-`READY -> IMPLEMENTING -> VERIFYING -> PR_CREATED -> AGENT_REVIEWING -> REMEDIATING -> AWAITING_HUMAN_REVIEW -> HUMAN_APPROVED`
+`READY -> IMPLEMENTED -> VERIFIED -> PR_CREATED -> AWAITING_HUMAN_REVIEW -> HUMAN_APPROVED`
 
 Additional terminal/exception states:
 
-`BLOCKED | REJECTED | FAILED`
+`BLOCKED | REJECTED`
+
+Independent review and remediation rounds run while the delivery manifest is `PR_CREATED`. A check that fails before any agent runs fails the run without a manifest state.
 
 ## Resuming a BLOCKED delivery
 

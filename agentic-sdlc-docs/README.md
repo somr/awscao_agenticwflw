@@ -7,6 +7,7 @@ Start with the [project README](../README.md) for the quick start and current ca
 | To… | Read… |
 |---|---|
 | Understand components, workflow relationships and deployment | [Architecture and diagrams](architecture.md) |
+| Read the diagrams: which steps are a person, an agent or Python | [Reading the diagrams](architecture.md#reading-the-diagrams) |
 | Locate tooling, records and runtime evidence | [Layout and evidence lifecycle](architecture.md#layout-and-evidence-lifecycle) |
 | Build, validate, install or upgrade workflows | [Build and install](build-and-install.md) |
 | Run the workflow test suites | [Tests](build-and-install.md#tests) |
@@ -58,6 +59,8 @@ Implementation design history; use the workflow guides above for current operati
 - [Per-suite verification timeouts and repair turns](plans/verification-timeouts-and-repair-turns.md) (planned)
 - [Project knowledge for the reviewers](plans/reviewer-knowledge.md)
 - [Follow-up on review comments](plans/source-review-follow-up.md)
+- [Frozen workflow library and prompt files](plans/workflow-library-and-prompt-files.md) (prompt files deferred)
+- [Provider and model per agent profile](plans/per-project-agent-settings.md)
 
 ## Verification records
 
@@ -72,10 +75,14 @@ Implementation design history; use the workflow guides above for current operati
 - [Consolidated branch live verification](verification/consolidation-live.md)
 - [Activity-based answer wait spike](verification/activity-wait-spike.md)
 - [Delivery resume live verification](verification/delivery-resume-live.md)
+- [Frozen workflow library spike](verification/workflow-library-spike.md)
+- [Frozen workflow library live verification](verification/workflow-library-live.md)
+- [Per-call model spike](verification/agent-settings-spike.md)
+- [Provider and model per agent profile live verification](verification/agent-settings-live.md)
 
 ## Examples
 
 - [Payment-service application](../app/README.md)
 - [PAY-DEMO-001 requirements fixture](../agentic-sdlc-local-inputs/PAY-DEMO-001/)
-- [PAY-DEMO-001 records of a complete Planning and Delivery cycle](../agentic-sdlc-records/PAY-DEMO-001/) (the delivered code is on the local branch `sdlc/PAY-DEMO-001`, not on `main`)
+- [PAY-DEMO-001 records of a complete Planning and Delivery cycle](../agentic-sdlc-records/PAY-DEMO-001/) (the delivered code is on the local branch `archive/sdlc-PAY-DEMO-001-deliver10`, not on `main`)
 - [Source-review fixture instructions](workflows/source-review.md#local-fixture)

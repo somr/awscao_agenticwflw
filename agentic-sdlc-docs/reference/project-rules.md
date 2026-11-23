@@ -1,13 +1,14 @@
 # Project rules for the reviewers
 
-A project can give Delivery and Source review its own coding standards: rules such as "identifiers are full words"
+A project can give Delivery, Source review and the follow-up on review comments its own coding standards: rules such as "identifiers are full words"
 or "no change-history comments". A dedicated standards reviewer checks the code a change adds against them, and the
 agents that write code are told which rules apply to the files they change. Without rules, both workflows behave as
 if this feature did not exist.
 
 This page describes the rule files, the settings and how the workflows use the rules. The workflow guides describe
-what each workflow does with the results: [Delivery](../workflows/delivery.md#project-rules) and
-[Source review](../workflows/source-review.md#project-rules).
+what each workflow does with the results: [Delivery](../workflows/delivery.md#project-rules),
+[Source review](../workflows/source-review.md#project-rules) and the
+[follow-up](../workflows/source-review-follow-up.md#configuration).
 
 ## At a glance
 
@@ -15,7 +16,7 @@ what each workflow does with the results: [Delivery](../workflows/delivery.md#pr
 |---|---|
 | Where the rules live | Markdown files in `agentic-sdlc-pr-review-kb/` at the repository root |
 | How they are enabled | `review_knowledge` in the project's `agentic-sdlc-project.json` lists the files to use |
-| Who checks them | `sdlc_standards_reviewer` (Delivery) and `sdlc_source_standards` (Source review), read-only |
+| Who checks them | `sdlc_standards_reviewer` (Delivery) and `sdlc_source_standards` (Source review, and the follow-up's change check), read-only; the follow-up's judges re-check comments that cite a rule |
 | Who follows them | Delivery's implementer, code supervisor, workers, integration and remediator; Source remediation's remediator and fix reviewer |
 | Trust | Read from the checkout the workflow runs from, never from the reviewed change; no agent may write the folder |
 | Changing a rule | Edit the file; the next run uses it. No reinstall |
@@ -101,16 +102,29 @@ starts. The project file is described in [Source roots](../workflows/delivery.md
 
 ## How a review uses the rules
 
+Shapes and colours show who does each step: see [Reading the diagrams](../architecture.md#reading-the-diagrams).
+
 ```mermaid
+%%{init: {"theme": "base", "themeCSS": "p, span, div { color: #000000 !important; font-family: arial, helvetica, sans-serif !important; }", "themeVariables": {"fontFamily": "arial, helvetica, sans-serif", "fontSize": "16px", "primaryColor": "#f3f4f6", "primaryTextColor": "#000000", "primaryBorderColor": "#374151", "secondaryColor": "#ffffff", "tertiaryColor": "#ffffff", "textColor": "#000000", "lineColor": "#64748b", "edgeLabelBackground": "#ffffff", "labelBackground": "#ffffff", "clusterBkg": "#f8fafc", "clusterBorder": "#64748b", "titleColor": "#000000", "actorBkg": "#ffffff", "actorBorder": "#374151", "actorTextColor": "#000000", "actorLineColor": "#64748b", "signalColor": "#334155", "signalTextColor": "#000000", "labelBoxBkgColor": "#e2e8f0", "labelBoxBorderColor": "#64748b", "labelTextColor": "#000000", "loopTextColor": "#000000", "noteBkgColor": "#fef9c3", "noteTextColor": "#000000", "noteBorderColor": "#a16207", "transitionColor": "#64748b", "transitionLabelColor": "#000000", "stateLabelColor": "#000000", "stateBkg": "#f3f4f6", "labelColor": "#000000", "compositeBackground": "#f8fafc"}}}%%
 flowchart TD
-    F["Rule files from the trusted checkout"] --> S["Select the rules whose patterns<br/>match a changed file"]
+    F[("Rule files from the trusted checkout")] --> S["Select the rules whose patterns<br/>match a changed file"]
     S --> B["Batches: rules grouped by count and size,<br/>files split into chunks of at most batch_max_files"]
-    B --> R["Standards reviewers in parallel<br/>(one call per batch)"]
+    B --> R(["Standards reviewers in parallel<br/>(one call per batch)"])
     R --> V{"A verdict for every<br/>rule and file?"}
     V -- "no, after one repair" --> G["Missing pairs become<br/>NOT_ASSESSED coverage gaps"]
-    V -- yes --> L["Python checks each finding:<br/>rule, file and lines"]
+    V -- yes --> L["Check each finding:<br/>rule, file and lines"]
     G --> L
-    L --> O["Findings, suggestions and<br/>per-file verdicts in the records"]
+    L --> O[("Findings, suggestions and<br/>per-file verdicts in the records")]
+    classDef wf fill:#dbeafe,stroke:#1d4ed8,stroke-width:2px,color:#000000
+    classDef py fill:#f3f4f6,stroke:#374151,color:#000000
+    classDef agent fill:#ede9fe,stroke:#6d28d9,color:#000000
+    classDef agentw fill:#ede9fe,stroke:#6d28d9,stroke-width:4px,color:#000000
+    classDef human fill:#ffedd5,stroke:#c2410c,stroke-width:2px,color:#000000
+    classDef rec fill:#dcfce7,stroke:#15803d,color:#000000
+    classDef ext fill:#ccfbf1,stroke:#0f766e,color:#000000
+    class S,B,V,G,L py
+    class R agent
+    class F,O rec
 ```
 
 1. **Selection.** Rules whose patterns match no changed file are skipped and cost nothing; the records list them.
@@ -158,8 +172,8 @@ rules the reviewers check, so most violations are avoided before the review.
 
 ## Trust and audit
 
-- The rules come from the checkout the workflow runs from: Delivery's repository, or Source review's
-  `repository_root`. A pull request that edits a rule file does not change the rules used to review it.
+- The rules come from the checkout the workflow runs from: Delivery's repository, or the `repository_root` of
+  Source review and the follow-up. A pull request that edits a rule file does not change the rules used to review it.
 - `agentic-sdlc-pr-review-kb/` is denied to every agent by the [write-scope hook](write-scope-hook.md), and it may not
   be configured as a source root. The standards reviewers are read-only profiles.
 - Each run copies the rules it uses into its working folder and records every file's path and SHA-256, the settings,
