@@ -93,9 +93,19 @@ class LibraryTest(unittest.TestCase):
         (package / 'prompts/delivery').mkdir(parents=True)
         (package / 'prompts/delivery/pr-reviewer.md').write_text('Review ${diff}.')
         self.assertIn('prompts/delivery/pr-reviewer.md', builder.build_library(package)[0])
+        (package / 'core_rules').mkdir()
+        (package / 'core_rules/maintainability.md').write_text('# Core rules\n')
+        self.assertIn('core_rules/maintainability.md', builder.build_library(package)[0])
+        (package / 'core_rules/notes.txt').write_text('x')
+        with self.assertRaisesRegex(builder.BuildError, 'core_rules/notes.txt'):
+            builder.build_library(package)
+        (package / 'core_rules/notes.txt').unlink()
         (package / '__init__.py').unlink()
         with self.assertRaisesRegex(builder.BuildError, '__init__'):
             builder.build_library(package)
+
+    def test_the_real_library_ships_the_core_rules(self):
+        self.assertIn('core_rules/maintainability.md', builder.build_library()[1])
 
     def test_entries_carry_literal_inputs_and_stay_small(self):
         # CAO's index skips a workflow whose INPUTS is not a literal, while `cao workflow validate` still passes.

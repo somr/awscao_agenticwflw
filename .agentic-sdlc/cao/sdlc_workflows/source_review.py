@@ -59,7 +59,9 @@ from .review_knowledge import (
     batch_summary,
     diff_for_files,
     not_assessed_pairs,
+    rule_label,
     rule_status,
+    RULE_SOURCES_NOTE,
 )
 from .source_snapshot import (
     MAX_DIFF_BYTES,
@@ -194,9 +196,10 @@ inputs can substantiate a failure without an application entrypoint in the fixtu
 All agents write JSON only to their instructed answer path.
 """
     if standards is not None:
-        common += """knowledge/ holds the project's own rules, supplied by the workflow from the trusted
-repository (not part of the PR). MAINTAINABILITY and standard_ref are only for findings that
-cite one of those rules; only the standards reviewers report such findings.
+        common += f"""knowledge/ holds the review rules, supplied by the workflow from trusted sources (not part
+of the PR): the project's own rules and the workflow's core rules. {RULE_SOURCES_NOTE}
+MAINTAINABILITY and standard_ref are only for findings that cite one of those rules; only the
+standards reviewers report such findings.
 """
 
     def call(role: str, prompt: str, validator, agent: str | None = None, final_validator=None):
@@ -234,7 +237,7 @@ Do not claim runtime verification. Human judgment required on sensitive boundari
         role = f"standards-b{number}"
         # The batch index comes last, so parallel calls share the longest common prompt start.
         return lambda: call(role, f"""Read mapping.json. You are the standards reviewer for batch {number}.
-Check only the project rules in the index below, only the changed files the index lists for each
+Check only the rules in the index below, only the changed files the index lists for each
 rule, and only lines this PR adds or changes on the head side. knowledge/diff-b{number}.patch
 holds the diff of exactly those files; read it instead of the full diff.patch. For you the common scope differs: a violation of a listed rule is in scope even
 without a reachable failure; describe the violated rule and the offending code in
@@ -275,7 +278,7 @@ The example is a schema, not a finding.
         role = f"standards-b{number}"
         for rule_id, per_file in reviewed["file_verdicts"].items():
             file_verdicts.setdefault(rule_id, {}).update(per_file)
-            reported += [(role, f"Project rule {rule_id} was not assessed in {path}")
+            reported += [(role, f"Rule {rule_id} was not assessed in {path}")
                          for path, status in per_file.items() if status == "NOT_ASSESSED"]
         for finding in reviewed["findings"]:
             finding["candidate_id"] = role + ":" + finding["candidate_id"]
@@ -288,7 +291,7 @@ The example is a schema, not a finding.
     reported_gaps = [{"id": f"G{index}", "source": role, "gap": gap}
                      for index, (role, gap) in enumerate(reported, start=1)]
     _write_json(work / "reported-gaps.json", reported_gaps)
-    rules_note = """Candidates with a standard_ref cite a project rule (knowledge/rules/<RULE-ID>.md).
+    rules_note = """Candidates with a standard_ref cite a review rule (knowledge/rules/<RULE-ID>.md).
 Accept one when the rule applies to the file and the code the PR adds violates it, even
 without a reachable failure; reject it when the code complies. Keep standard_ref unchanged.
 """ if any(c.get("standard_ref") for c in candidates) else ""
@@ -376,6 +379,7 @@ Mention coverage limitations in the summary when present.
         report["suggestions"] = suggestions
         report["standards"] = {
             "files": knowledge["files"],
+            "core": knowledge["core"],
             "settings": {key: value for key, value in knowledge["settings"].items() if key != "files"},
             "applicable": [rule["id"] for rule in selection["applicable"]],
             "skipped": selection["skipped"],
@@ -385,7 +389,7 @@ Mention coverage limitations in the summary when present.
             "not_assessed": not_assessed_pairs(file_verdicts),
             # Every configured rule, for the rules table: covers is empty for a rule no changed file matches.
             "rules": [{"id": rule["id"], "title": rule["title"], "level": rule["level"], "file": rule["file"],
-                       "covers": covers.get(rule["id"], [])} for rule in knowledge["rules"]],
+                       "source": rule["source"], "covers": covers.get(rule["id"], [])} for rule in knowledge["rules"]],
             "not_accepted": {rule_id: not_accepted[rule_id] for rule_id in sorted(not_accepted)},
         }
     return report
@@ -394,7 +398,7 @@ Mention coverage limitations in the summary when present.
 def rule_lines(finding: dict) -> list[str]:
     if finding.get("standard_ref") is None:
         return []
-    return [f"Project rule: {finding['standard_ref']} ({finding['rule_level']})"]
+    return [f"Rule: {rule_label(finding['standard_ref'], finding['rule_level'])}"]
 
 
 def render_comments(report: dict) -> str:
@@ -455,22 +459,35 @@ def rule_result(rule: dict, report: dict) -> str:
 
 
 def rules_table(report: dict) -> list[str]:
-    """Every project rule with its document, whether it applies and its outcome. Local record only, never published."""
+    """Every core and project rule with its document, whether it applies and its outcome.
+
+    Local record only, never published. Core rules come first; a core rule the project switched off
+    has its own row with the project's reason.
+    """
     standards = report.get("standards")
     if standards is None:
-        return ["", "## Project rules checked", "", "No project rules are configured for this repository."]
-    lines = ["", "## Project rules checked", "",
+        return ["", "## Rules checked", "",
+                "No rules applied: this repository has no project rules and switches off every core rule."]
+    lines = ["", "## Rules checked", "",
              "Generated by the review run. Findings listed here may be dropped or reworded in the published",
-             "GitHub review. PASS means no violation was found in the lines this PR adds or changes.", "",
+             "GitHub review. PASS means no violation was found in the lines this PR adds or changes. Core rules",
+             "ship with the workflow; project rules come from this repository.", "",
              "| Rule | Level | Document | Applies | Result |", "|---|---|---|---|---|"]
-    for rule in standards["rules"]:
+    core = standards.get("core", {})
+    disabled = [{**rule, "source": "core", "disabled": True} for rule in core.get("disabled", [])]
+    ordered = sorted(standards["rules"] + disabled,
+                     key=lambda rule: (rule.get("source") != "core", rule["id"]))
+    for rule in ordered:
         name = table_cell(f"{rule['id']} — {rule['title']}")
-        if rule["covers"]:
+        if rule.get("disabled"):
+            applies, result = table_cell(f"Disabled by project: {rule['reason']}"), "—"
+        elif rule["covers"]:
             applies = "Yes: " + ", ".join(f"`{table_cell(path)}`" for path in rule["covers"])
             result = rule_result(rule, report)
         else:
             applies, result = "No (no changed file matches)", "—"
-        lines.append(f"| {name} | {rule['level']} | `{table_cell(rule['file'])}` | {applies} | {result} |")
+        document = rule["file"].replace("core:", "core: ", 1) if rule.get("source") == "core" else rule["file"]
+        lines.append(f"| {name} | {rule['level']} | `{table_cell(document)}` | {applies} | {result} |")
     return lines
 
 
@@ -500,7 +517,7 @@ def draft_comment(finding: dict) -> str:
                f"- Consequence: {finding['consequence']}",
                f"- Route: {finding['route']} ({'; '.join(finding['routing_reasons'])})"]
     if finding.get("standard_ref") is not None:
-        details.append(f"- Project rule: {finding['standard_ref']} ({finding['rule_level']})")
+        details.append(f"- Rule: {rule_label(finding['standard_ref'], finding['rule_level'])}")
     return "\n".join([f"**{finding['title']}** ({finding['severity']})", "", finding["comment"], "",
                       f"**Fix direction:** {finding['remediation_direction']}", "",
                       f"**Suggested verification:** {finding['verification_method']}", "",
@@ -530,7 +547,7 @@ def render_draft(report: dict) -> str:
     lines += ["", f"Coverage: {report['coverage_status']}, {len(report['coverage_gaps'])} gap(s), listed in the general comment.",
               "", "<!-- general -->", report["summary"], ""]
     if report.get("suggestions"):
-        lines += ["Suggestions from the project's rules, outside the lines this PR changes (optional):", ""]
+        lines += ["Suggestions from the review rules, outside the lines this PR changes (optional):", ""]
         lines += [f"- {finding_link(s, snapshot)} ({s['standard_ref']}): {s['comment']}" for s in report["suggestions"]]
         lines += [""]
     lines += ["This review does not approve the PR or execute tests.", "<!-- end general -->"]

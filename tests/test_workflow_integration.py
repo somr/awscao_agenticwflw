@@ -25,6 +25,7 @@ shim.step = lambda *args, **kwargs: None
 shim.get_inputs = lambda: {}
 shim.emit_output = lambda value: None
 sys.modules.setdefault('cao_workflow', shim)
+review_knowledge = importlib.import_module('sdlc_workflows.review_knowledge')
 
 
 def load(name):
@@ -94,6 +95,10 @@ class DeliveryHarness:
             return types.SimpleNamespace(terminal_id=kwargs['step_id'], replayed=False)
         with ExitStack() as stack:
             stack.enter_context(patch.dict(os.environ, {'CAO_WORKFLOW_RUN_ID': run_id}))
+            if not getattr(self, 'core_rules', False):
+                # The core rules apply in every project; tests about other behaviour run without them.
+                empty = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+                stack.enter_context(patch.object(review_knowledge, 'CORE_RULES_DIR', empty))
             stack.enter_context(patch.object(domain, 'get_inputs', return_value=inputs))
             stack.enter_context(patch.object(domain, 'emit_output', side_effect=outputs.append))
             stack.enter_context(patch.object(transport, 'step', side_effect=step))
@@ -351,6 +356,42 @@ class LifecycleIntegrationTest(DeliveryHarness, unittest.TestCase):
             self.assertEqual([c['command'] for c in manifest['verification']['commands']], suite)
             self.assertNotIn('sdlc_code_supervisor', [agent for agent, _ in calls])
 
+    def test_core_rules_apply_without_project_rules(self):
+        self.core_rules = True
+        with tempfile.TemporaryDirectory() as temp:
+            repo, git, records = self.plan(Path(temp))
+            suite = [[sys.executable, '-c', 'import runpy; assert runpy.run_path("app/value.py")["value"]() >= 2']]
+            self.edit_config(repo, lambda r: r['verification'].update(application=suite))
+            delivery, transport = load('deliver')
+            prompts = {}
+            core = ['CORE-1', 'CORE-2', 'CORE-3', 'CORE-4']
+
+            def respond(agent, step_id, prompt):
+                prompts[step_id] = prompt
+                if agent == delivery.IMPLEMENTER:
+                    (repo / 'app/value.py').write_text('def value():\n    return 2\n')
+                    return {'tasks_completed': ['T1'], 'files_changed': ['app/value.py'], 'assumptions': [], 'deviations': []}
+                if step_id == 'standards-review-r1-b1':
+                    return {'rules': [{'id': rule_id, 'files': [{'path': 'app/value.py', 'status': 'NOT_VIOLATED', 'finding_ids': []}]}
+                                      for rule_id in core], 'findings': [], 'coverage_gaps': []}
+                return {'summary': 'Synthetic review', 'findings': []}
+            calls, output = self.drive(delivery, transport, {'repository_root': str(repo), 'ticket_id': 'T-1',
+                                                             'implementation_mode': 'single'}, respond, 'delivery-core')
+            self.assertEqual(output['workflow_outcome'], 'AWAITING_HUMAN_REVIEW')
+            self.assertEqual(sorted(step for _, step in calls if 'review' in step), ['pr-review-r1', 'standards-review-r1-b1'])
+            index = prompts['standards-review-r1-b1'].rsplit('```', 1)[1]
+            for rule_id in core:
+                self.assertIn(rule_id, index)
+            implementer = next(prompt for step, prompt in prompts.items() if 'implement' in step)
+            self.assertIn('CORE-1 [MANDATORY] Maintainability. No change-history comments in the code', implementer)
+            self.assertIn('CORE-3 [NICE-TO-HAVE] Reusability.', implementer)
+            review = json.loads((records / 'pr-review-r1.json').read_text())
+            self.assertEqual(review['standards']['verdicts'], {rule_id: 'NOT_VIOLATED' for rule_id in core})
+            standards = json.loads((records / 'delivery-manifest.json').read_text())['standards']
+            self.assertEqual(standards['files'], [])
+            self.assertEqual([f['path'] for f in standards['core']['files']], ['core:core_rules/maintainability.md'])
+            self.assertEqual(standards['core']['disabled'], [])
+
     def test_project_rules_are_reviewed_beside_the_pr_reviewer_and_later_rounds_review_only_changed_files(self):
         rule = """## {id} - [{level}] Readability. Rule {id}
 
@@ -457,7 +498,7 @@ Text.
             self.assertNotIn('- R-2 [', prompts['remediate-r1'])
             self.assertNotIn('- R-3 [', prompts['remediate-r1'])
             brief = (records / 'human-review-brief.md').read_text()
-            self.assertIn('## Project rules', brief)
+            self.assertIn('## Review rules (core and project)', brief)
             self.assertIn('Suggestions (optional, never fixed automatically): 1', brief)
             self.assertIn('- R-1 in app/value.py', brief)
             self.assertIn('Reviewer note: The reviewer gave rule R-1 no verdict for app/value.py: not assessed', brief)

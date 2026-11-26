@@ -1,11 +1,11 @@
 # Project rules for the reviewers
 
-A project can give Delivery, Source review and the follow-up on review comments its own coding standards: rules such as "identifiers are full words"
-or "no change-history comments". A dedicated standards reviewer checks the code a change adds against them, and the
-agents that write code are told which rules apply to the files they change. Without rules, both workflows behave as
-if this feature did not exist.
+A project can give Delivery, Source review and the follow-up on review comments its own coding standards: rules such
+as "identifiers are full words". A dedicated standards reviewer checks the code a change adds against them, and the
+agents that write code are told which rules apply to the files they change. The workflows also ship a small set of
+[core rules](#core-rules) that apply to every project, with or without rules of its own.
 
-This page describes the rule files, the settings and how the workflows use the rules. The workflow guides describe
+This page describes the rule files, the settings, the core rules and how the workflows use them. The workflow guides describe
 what each workflow does with the results: [Delivery](../workflows/delivery.md#project-rules),
 [Source review](../workflows/source-review.md#project-rules) and the
 [follow-up](../workflows/source-review-follow-up.md#configuration).
@@ -14,16 +14,16 @@ what each workflow does with the results: [Delivery](../workflows/delivery.md#pr
 
 | | |
 |---|---|
-| Where the rules live | Markdown files in `agentic-sdlc-pr-review-kb/` at the repository root |
-| How they are enabled | `review_knowledge` in the project's `agentic-sdlc-project.json` lists the files to use |
+| Where the rules live | Project rules: Markdown files in `agentic-sdlc-pr-review-kb/` at the repository root. Core rules: in the installed workflow library |
+| How they are enabled | Project rules: `review_knowledge` in the project's `agentic-sdlc-project.json` lists the files to use. Core rules: always, unless the project switches one off with a reason (`core_rules`) |
 | Who checks them | `sdlc_standards_reviewer` (Delivery) and `sdlc_source_standards` (Source review, and the follow-up's change check), read-only; the follow-up's judges re-check comments that cite a rule |
 | Who follows them | Delivery's implementer, code supervisor, workers, integration and remediator; Source remediation's remediator and fix reviewer |
 | Trust | Read from the checkout the workflow runs from, never from the reviewed change; no agent may write the folder |
-| Changing a rule | Edit the file; the next run uses it. No reinstall |
+| Changing a rule | Project rule: edit the file; the next run uses it, no reinstall. Core rule: change the workflow source and reinstall |
 
 ## Writing a rule file
 
-Each file holds one or more rules. A rule starts with a heading in exactly this form and has five sections:
+Each file holds one or more rules. A rule starts with a heading in exactly this form and has five sections, plus an optional `Excluded files` section:
 
 ```markdown
 ## NAMING-1 - [MANDATORY] Readability. Identifiers are full, self-explanatory names
@@ -32,6 +32,10 @@ Each file holds one or more rules. A rule starts with a heading in exactly this 
 
 - `app/**/*.py`
 - `app/**/*.js`
+
+### Excluded files
+
+- `app/generated/**`
 
 ### Rule description
 
@@ -51,19 +55,25 @@ The reason, so a reviewer can judge borderline cases.
 ```
 
 - **Id:** capital letters and digits, a hyphen and a number (`NAMING-1`, `PY-12`). Ids are unique across all files.
+  Ids starting with `CORE-` are reserved for the [core rules](#core-rules).
 - **Level:** `MANDATORY` or `NICE-TO-HAVE`. A violation of a `NICE-TO-HAVE` rule is only a suggestion (see
   [Findings](#findings)).
 - **Domain and title:** the domain ends at the first full stop; the title follows. Both appear in the short index the
   agents receive, so make the title say the rule.
 - **Applicable files:** one `` - `glob` `` line per pattern, relative to the repository root. `**` matches any number
   of folders. A rule is used only for changed files that match one of its patterns.
-- **Sections:** all five, each once, with these exact names. Other `###` headings are refused. Headings inside code
+- **Excluded files (optional):** patterns in the same form. A changed file that matches one is not covered by the
+  rule, even when it matches an applicable pattern. Use it for generated, vendored or test code.
+- **Sections:** the five required ones, each once, with these exact names, and `Excluded files` at most once. Other
+  `###` headings are refused. Headings inside code
   blocks are ignored, and every code block must be closed.
 - **Size:** a rule's text may not exceed `max_rule_kb`. The agents get only the index in their prompt and read a rule's
   full text when they need it, so the examples cost nothing unless a rule is in doubt.
 
 Anything that does not follow this format stops the run before any agent starts, with the file and the rule named.
-[`code-readability.md`](../../agentic-sdlc-pr-review-kb/code-readability.md) holds two complete rules to copy from.
+[`code-readability.md`](../../agentic-sdlc-pr-review-kb/code-readability.md) holds a complete rule to copy from, and
+the [core rules file](../../.agentic-sdlc/cao/sdlc_workflows/core_rules/maintainability.md) has four more, with
+`Excluded files`.
 
 Tips:
 - Say in the description which code the rule covers, for example "names that the change adds or renames". Reviewers
@@ -100,6 +110,52 @@ list, so a draft file in the folder is never used by accident.
 An unknown key, a value out of range, a missing file or a path outside the folder stops the run before any agent
 starts. The project file is described in [Source roots](../workflows/delivery.md#source-roots).
 
+## Core rules
+
+The workflows ship these rules and apply them in every project, also one without `review_knowledge`:
+
+| Rule | Level | What it asks |
+|---|---|---|
+| `CORE-1` | MANDATORY | No change-history comments (dates, authors, version markers) in the code |
+| `CORE-2` | MANDATORY | No commented-out code |
+| `CORE-3` | NICE-TO-HAVE | A new class, function or method that handles only a technical concern (logging, formatting, retries, ...) and uses no domain types does not live in a business module |
+| `CORE-4` | NICE-TO-HAVE | A new `TODO`, `FIXME`, `HACK` or `XXX` names a ticket or an owner |
+
+- **Files covered.** Python, Java, Kotlin, Scala, JavaScript, TypeScript, C# and Go; `CORE-1`, `CORE-2` and `CORE-4`
+  also C and C++, PHP, Ruby, Rust and Swift. Generated, vendored and minified code is excluded (`node_modules`,
+  `vendor`, `third_party`, `generated`, `dist`, `*.min.js`), and `CORE-3` also excludes test code.
+- **Where they live.** In the workflow source (`.agentic-sdlc/cao/sdlc_workflows/core_rules/`), frozen into the
+  installed library. They are read from the installed library at run time, never from the reviewed repository, and
+  a change to them needs a reinstall.
+- **Same handling as project rules.** The same batches, verdicts, findings and suggestions. Core rules do not count
+  against the project's `max_rules` or `max_files`; without `review_knowledge` the default batch settings apply.
+- **Overlap.** A project rule that asks the same as a core rule is not detected: both report the same code. Amend or
+  remove the project rule if that is a problem.
+- **Naming.** The agents and the rendered comments call a `CORE-` rule a core rule, never a project rule
+  (`Rule: CORE-1 (core, MANDATORY)`).
+
+### Switching a core rule off
+
+A project can switch off a core rule that does not fit its code, with a reason. Use `core_rules` in
+`agentic-sdlc-project.json` (or the registry, never both):
+
+```json
+{
+  "version": 1,
+  "core_rules": {
+    "disabled": [
+      {"id": "CORE-3", "reason": "Helpers stay beside their only caller in this codebase"}
+    ]
+  }
+}
+```
+
+Each entry needs exactly `id` and `reason`. An unknown or repeated id, an empty reason, a reason longer than 500
+characters or any other key stops the run before any agent starts, so a typo cannot keep a rule on silently. The
+records and the [rules table](../workflows/source-review.md#project-rules) show each disabled rule with its reason.
+If the project has no rules of its own and switches off every core rule, the workflows run without a standards
+review.
+
 ## How a review uses the rules
 
 Shapes and colours show who does each step: see [Reading the diagrams](../architecture.md#reading-the-diagrams).
@@ -107,7 +163,7 @@ Shapes and colours show who does each step: see [Reading the diagrams](../archit
 ```mermaid
 %%{init: {"theme": "base", "themeCSS": "p, span, div { color: #000000 !important; font-family: arial, helvetica, sans-serif !important; }", "themeVariables": {"fontFamily": "arial, helvetica, sans-serif", "fontSize": "16px", "primaryColor": "#f3f4f6", "primaryTextColor": "#000000", "primaryBorderColor": "#374151", "secondaryColor": "#ffffff", "tertiaryColor": "#ffffff", "textColor": "#000000", "lineColor": "#64748b", "edgeLabelBackground": "#ffffff", "labelBackground": "#ffffff", "clusterBkg": "#f8fafc", "clusterBorder": "#64748b", "titleColor": "#000000", "actorBkg": "#ffffff", "actorBorder": "#374151", "actorTextColor": "#000000", "actorLineColor": "#64748b", "signalColor": "#334155", "signalTextColor": "#000000", "labelBoxBkgColor": "#e2e8f0", "labelBoxBorderColor": "#64748b", "labelTextColor": "#000000", "loopTextColor": "#000000", "noteBkgColor": "#fef9c3", "noteTextColor": "#000000", "noteBorderColor": "#a16207", "transitionColor": "#64748b", "transitionLabelColor": "#000000", "stateLabelColor": "#000000", "stateBkg": "#f3f4f6", "labelColor": "#000000", "compositeBackground": "#f8fafc"}}}%%
 flowchart TD
-    F[("Rule files from the trusted checkout")] --> S["Select the rules whose patterns<br/>match a changed file"]
+    F[("Core rules from the installed library<br/>and project rule files from the trusted checkout")] --> S["Select the rules whose patterns<br/>match a changed file and no excluded one"]
     S --> B["Batches: rules grouped by count and size,<br/>files split into chunks of at most batch_max_files"]
     B --> R(["Standards reviewers in parallel<br/>(one call per batch)"])
     R --> V{"A verdict for every<br/>rule and file?"}
@@ -127,7 +183,8 @@ flowchart TD
     class F,O rec
 ```
 
-1. **Selection.** Rules whose patterns match no changed file are skipped and cost nothing; the records list them.
+1. **Selection.** The enabled core rules and the project rules are merged. Rules whose patterns match no changed
+   file (or only excluded ones) are skipped and cost nothing; the records list them.
 2. **Batches.** The applicable rules are grouped within `batch_max_rules` and `batch_max_kb`. Each group's changed
    files are split into even chunks of at most `batch_max_files`, and each batch is one group with one chunk, so every
    rule and file pair is reviewed exactly once. A reviewer sees only its batch's files and their part of the diff.
@@ -172,12 +229,16 @@ rules the reviewers check, so most violations are avoided before the review.
 
 ## Trust and audit
 
-- The rules come from the checkout the workflow runs from: Delivery's repository, or the `repository_root` of
+- Project rules come from the checkout the workflow runs from: Delivery's repository, or the `repository_root` of
   Source review and the follow-up. A pull request that edits a rule file does not change the rules used to review it.
+- Core rules come from the installed workflow library. Agents cannot write them (`.agentic-sdlc/` is denied to every
+  agent), and the library id is part of CAO's plan approval, so a changed core rule needs a reinstall and a new
+  approval.
 - `agentic-sdlc-pr-review-kb/` is denied to every agent by the [write-scope hook](write-scope-hook.md), and it may not
   be configured as a source root. The standards reviewers are read-only profiles.
 - Each run copies the rules it uses into its working folder and records every file's path and SHA-256, the settings,
-  the applicable and skipped rules, the batches and the verdicts.
+  the applicable and skipped rules, the batches and the verdicts. For the core rules it records `standards.core`: the
+  library id, the core rule files with their SHA-256, and the disabled rules with their reasons.
 
 ## Cost
 

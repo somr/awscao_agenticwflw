@@ -12,7 +12,8 @@ speculation and pre-existing issues. Independent validation must accept it expli
 
 ## Project rule findings
 
-When the reviewed repository declares project rules (`review_knowledge`), a violation of a
+Every review applies the workflow's core rules (unless the project switches one off with a
+reason), and the project's own rules when it declares them (`review_knowledge`). A violation of a
 rule by lines the PR adds or changes is an accepted finding even without a reachable failure
 scenario. It cites its rule (`standard_ref`), normally uses `MAINTAINABILITY` (allowed only
 with a rule), and goes through independent validation and the gate below like any finding.

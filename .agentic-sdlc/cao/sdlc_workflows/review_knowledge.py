@@ -3,7 +3,11 @@ that apply to a change, split them into batches and stage them for an agent.
 
 Rule files live in agentic-sdlc-pr-review-kb/, which no agent may write (FORBIDDEN_ROOTS and the
 write-scope hook). Each rule is a "## RULEID - [MANDATORY|NICE-TO-HAVE] Domain. Title" heading
-followed by the RULE_SECTIONS as "###" headings; see agentic-sdlc-docs/plans/reviewer-knowledge.md.
+followed by the RULE_SECTIONS as "###" headings, and optionally "Excluded files"; see
+agentic-sdlc-docs/plans/reviewer-knowledge.md.
+
+The core rules (core_rules/*.md beside this module, ids CORE-<n>) ship with the workflow library and
+apply in every project, with or without review_knowledge; see agentic-sdlc-docs/plans/core-rules.md.
 Everything here is deterministic: the same files and changed paths give the same batches.
 """
 from __future__ import annotations
@@ -31,6 +35,19 @@ KNOWLEDGE_LIMITS = {
 RULE_LEVELS = ("MANDATORY", "NICE-TO-HAVE")
 RULE_VERDICT_VALUES = ("VIOLATED", "NOT_VIOLATED", "NOT_ASSESSED")
 RULE_SECTIONS = ("Applicable files", "Rule description", "Why we have the rule", "Examples: bad", "Examples: good")
+OPTIONAL_RULE_SECTIONS = ("Excluded files",)
+# The glob lists of a rule: section name -> rule key.
+GLOB_SECTIONS = {"Applicable files": "globs", "Excluded files": "excluded"}
+# Core rules ship in the library, beside this module; their ids start with CORE_PREFIX and no project id may.
+CORE_RULES_DIR = Path(__file__).resolve().parent / "core_rules"
+CORE_RULES_LABEL = "core:core_rules"
+CORE_PREFIX = "CORE-"
+CORE_MAX_RULE_BYTES = 8 * 1024
+MAX_OPT_OUT_REASON = 500
+# Told to every agent that reads rules, so a core rule is never presented to a PR author as the project's own.
+RULE_SOURCES_NOTE = ("Rules whose id starts with CORE- are the workflow's core rules, which apply to every project; "
+                     "the others are the project's own rules. Call a CORE- rule a core rule, never a project rule.")
+LIBRARY_ID = re.compile(r"[0-9a-f]{16}")
 RULE_HEADING = re.compile(
     r"^## (?P<id>[A-Z][A-Z0-9]*-[0-9]+) - \[(?P<level>[A-Z-]+)\] (?P<domain>[^.]+?)\. (?P<title>\S.*?)\.?$"
 )
@@ -116,24 +133,27 @@ def parse_rules(text: str, source: str, max_rule_bytes: int) -> list[dict[str, A
                     "'## RULEID - [MANDATORY|NICE-TO-HAVE] Domain. Title'"
                 )
             current = {"id": match["id"], "level": match["level"], "domain": match["domain"].strip(),
-                       "title": match["title"].strip(), "file": source, "globs": [], "sections": [], "lines": []}
+                       "title": match["title"].strip(), "file": source, "globs": [], "excluded": [],
+                       "sections": [], "lines": []}
             section = None
         elif not fenced and line.startswith("### "):
             if current is None:
                 raise WorkflowContractError(f"{source}: section {line.strip()!r} is outside a rule")
             section = line[4:].strip()
-            if section not in RULE_SECTIONS:
+            if section not in RULE_SECTIONS + OPTIONAL_RULE_SECTIONS:
                 raise WorkflowContractError(f"{source}: rule {current['id']} has an unknown section {section!r}")
             if section in current["sections"]:
                 raise WorkflowContractError(f"{source}: rule {current['id']} repeats the section {section!r}")
             current["sections"].append(section)
-        elif current is not None and section == "Applicable files" and line.strip():
+        elif current is not None and section in GLOB_SECTIONS and line.strip():
             match = APPLICABLE_FILE.match(line.strip())
+            label = section.lower()
             if not match:
                 raise WorkflowContractError(
-                    f"{source}: rule {current['id']} applicable files must be '- `glob`' lines, got {line.strip()!r}"
+                    f"{source}: rule {current['id']} {label} must be '- `glob`' lines, got {line.strip()!r}"
                 )
-            current["globs"].append(_check_glob(match["glob"], f"{source}: rule {current['id']} applicable file"))
+            current[GLOB_SECTIONS[section]].append(
+                _check_glob(match["glob"], f"{source}: rule {current['id']} {label.removesuffix('s')}"))
         if current is not None:
             current["lines"].append(line)
     if fenced:
@@ -144,14 +164,91 @@ def parse_rules(text: str, source: str, max_rule_bytes: int) -> list[dict[str, A
     return rules
 
 
-def load_review_knowledge(repo: Path) -> dict[str, Any] | None:
-    """The project's validated rules, or None when review_knowledge is not configured.
+def load_core_rules(folder: Path | None = None) -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
+    """The core rule files (path and SHA-256) and their rules, read from the installed library."""
+    files: list[dict[str, str]] = []
+    rules: list[dict[str, Any]] = []
+    for path in sorted((folder or CORE_RULES_DIR).glob("*.md")):
+        label = f"{CORE_RULES_LABEL}/{path.name}"
+        data = path.read_bytes()
+        files.append({"path": label, "sha256": _sha256_bytes(data)})
+        for rule in parse_rules(data.decode("utf-8"), label, CORE_MAX_RULE_BYTES):
+            if not rule["id"].startswith(CORE_PREFIX):
+                raise WorkflowContractError(f"{label}: core rule ids start with {CORE_PREFIX}, got {rule['id']}")
+            rules.append({**rule, "source": "core"})
+    return files, rules
 
-    Read from the same settings object as the source roots (the project file, else the registry).
+
+def validate_core_opt_out(raw: Any, core_rules: list[dict[str, Any]]) -> list[dict[str, str]]:
+    """Check core_rules ({"disabled": [{"id", "reason"}]}) and return the disabled ids with their reasons.
+
+    Every entry names a core rule that exists, once, with a non-empty reason, so a typo cannot keep a
+    rule on silently and every switched-off rule says why.
+    """
+    if not isinstance(raw, dict) or set(raw) - {"disabled"}:
+        raise WorkflowContractError('core_rules must be an object with only a "disabled" list')
+    entries = raw.get("disabled", [])
+    if not isinstance(entries, list):
+        raise WorkflowContractError("core_rules.disabled must be a list")
+    known = {rule["id"] for rule in core_rules}
+    disabled: list[dict[str, str]] = []
+    for index, entry in enumerate(entries):
+        label = f"core_rules.disabled[{index}]"
+        if not isinstance(entry, dict) or set(entry) != {"id", "reason"}:
+            raise WorkflowContractError(f'{label} must be an object with exactly "id" and "reason"')
+        rule_id, reason = entry["id"], entry["reason"]
+        if rule_id not in known:
+            raise WorkflowContractError(f"{label}: {rule_id!r} is not a core rule ({', '.join(sorted(known))})")
+        if rule_id in {item["id"] for item in disabled}:
+            raise WorkflowContractError(f"{label}: {rule_id} is disabled more than once")
+        if not isinstance(reason, str) or not reason.strip() or len(reason) > MAX_OPT_OUT_REASON:
+            raise WorkflowContractError(f"{label}: give the reason for disabling {rule_id} "
+                                        f"(1 to {MAX_OPT_OUT_REASON} characters)")
+        disabled.append({"id": rule_id, "reason": reason.strip()})
+    return disabled
+
+
+def core_library_id(folder: Path | None = None) -> str | None:
+    """The id of the installed library the core rules come from; None when run from a source checkout."""
+    name = (folder or CORE_RULES_DIR).parent.parent.name
+    return name if LIBRARY_ID.fullmatch(name) else None
+
+
+def rule_label(rule_id: str, level: str | None) -> str:
+    """'CORE-1 (core, MANDATORY)' or 'NAMING-1 (project, MANDATORY)', for rendered comments and records."""
+    source = "core" if rule_id.startswith(CORE_PREFIX) else "project"
+    return f"{rule_id} ({source}, {level})"
+
+
+def default_knowledge_settings() -> dict[str, Any]:
+    """The review_knowledge settings a project without review_knowledge gets (for the core rules)."""
+    return {"files": [], **{key: default for key, (default, _low, _high) in KNOWLEDGE_LIMITS.items()}}
+
+
+def load_review_knowledge(repo: Path) -> dict[str, Any] | None:
+    """The enabled core rules plus the project's validated rules; None only when no rule is left.
+
+    Project rules and the core_rules opt-out are read from the same settings object as the source roots
+    (the project file, else the registry); without review_knowledge only the core rules apply, with the
+    default settings. The project's max_rules and max_files count its own rules and files, not the core
+    ones. knowledge["core"] records the core rule files, the library they come from and the disabled
+    rules with their reasons.
     """
     settings_source = select_source_settings(_read_optional(repo, REGISTRY_RELATIVE_PATH), load_project_file(repo))
-    if not isinstance(settings_source, dict) or "review_knowledge" not in settings_source:
-        return None
+    if not isinstance(settings_source, dict):
+        settings_source = {}
+    core_files, core_rules = load_core_rules()
+    disabled = validate_core_opt_out(settings_source["core_rules"], core_rules) if "core_rules" in settings_source else []
+    reasons = {item["id"]: item["reason"] for item in disabled}
+    core = {"library_id": core_library_id(), "files": core_files,
+            "disabled": [{"id": rule["id"], "title": rule["title"], "level": rule["level"], "file": rule["file"],
+                          "reason": reasons[rule["id"]]} for rule in core_rules if rule["id"] in reasons]}
+    core_rules = [rule for rule in core_rules if rule["id"] not in reasons]
+    if "review_knowledge" not in settings_source:
+        if not core_rules:
+            return None
+        return {"settings": default_knowledge_settings(), "files": [], "core": core,
+                "rules": sorted(core_rules, key=lambda rule: rule["id"])}
     settings = validate_knowledge_settings(settings_source["review_knowledge"])
     base = repo.resolve()
     folder = (base / KNOWLEDGE_DIR).resolve()
@@ -167,7 +264,11 @@ def load_review_knowledge(repo: Path) -> dict[str, Any] | None:
         except UnicodeDecodeError as exc:
             raise WorkflowContractError(f"review_knowledge file {relative!r} is not UTF-8") from exc
         files.append({"path": relative, "sha256": _sha256_bytes(data)})
-        rules.extend(parse_rules(text, relative, settings["max_rule_kb"] * 1024))
+        for rule in parse_rules(text, relative, settings["max_rule_kb"] * 1024):
+            if rule["id"].startswith(CORE_PREFIX):
+                raise WorkflowContractError(f"{relative}: rule {rule['id']}: ids starting with {CORE_PREFIX} "
+                                            "are reserved for the core rules")
+            rules.append({**rule, "source": "project"})
     seen: dict[str, str] = {}
     for rule in rules:
         if rule["id"] in seen:
@@ -175,7 +276,15 @@ def load_review_knowledge(repo: Path) -> dict[str, Any] | None:
         seen[rule["id"]] = rule["file"]
     if len(rules) > settings["max_rules"]:
         raise WorkflowContractError(f"review_knowledge has {len(rules)} rules; max_rules is {settings['max_rules']}")
-    return {"settings": settings, "files": files, "rules": sorted(rules, key=lambda rule: rule["id"])}
+    return {"settings": settings, "files": files, "core": core,
+            "rules": sorted(core_rules + rules, key=lambda rule: rule["id"])}
+
+
+def rule_covers(rule: dict[str, Any], path: str) -> bool:
+    """Whether a file is one of the rule's applicable files and none of its excluded ones."""
+    candidate = PurePosixPath(path)
+    return (any(candidate.full_match(glob) for glob in rule["globs"])
+            and not any(candidate.full_match(glob) for glob in rule.get("excluded", ())))
 
 
 def select_rules(knowledge: dict[str, Any], changed_files: list[str]) -> dict[str, Any]:
@@ -183,7 +292,7 @@ def select_rules(knowledge: dict[str, Any], changed_files: list[str]) -> dict[st
     applicable: list[dict[str, Any]] = []
     skipped: list[str] = []
     for rule in knowledge["rules"]:
-        covers = sorted(f for f in set(changed_files) if any(PurePosixPath(f).full_match(g) for g in rule["globs"]))
+        covers = sorted(f for f in set(changed_files) if rule_covers(rule, f))
         if covers:
             applicable.append({**rule, "covers": covers})
         else:
@@ -256,7 +365,7 @@ def stage_rules(batches: list[list[dict[str, Any]]], selection: dict[str, Any], 
     """
     indexes: list[Path] = []
     for number, batch in enumerate(batches, start=1):
-        lines = [f"# Project rules, batch {number}", "",
+        lines = [f"# Review rules, batch {number}", "", RULE_SOURCES_NOTE, "",
                  f"Changed files in this batch: {', '.join(batch_files(batch))}",
                  "Full text with examples: rules/<RULE-ID>.md next to this index.", ""]
         for rule in batch:
@@ -268,6 +377,7 @@ def stage_rules(batches: list[list[dict[str, Any]]], selection: dict[str, Any], 
         indexes.append(index)
     _write_json(destination / "index.json", {
         "files": knowledge["files"],
+        "core": knowledge["core"],
         "settings": {key: value for key, value in knowledge["settings"].items() if key != "files"},
         "applicable": [{"id": rule["id"], "level": rule["level"], "covers": rule["covers"]}
                        for rule in selection["applicable"]],
@@ -396,18 +506,20 @@ def _literal_prefix(glob: str) -> list[str]:
 def rule_may_apply(rule: dict[str, Any], paths: list[str]) -> bool:
     """Whether a rule can apply to a file under any of these paths (files or folders).
 
-    A path whose last part has an extension is a file and must match a glob. A folder is matched
-    generously: when it and the start of a glob before its first wildcard lie on one path, so a rule
-    is never withheld from an author who may need it.
+    A path whose last part has an extension is a file and must match a glob and no excluded glob. A
+    folder is matched generously, ignoring the excluded globs: when it and the start of a glob before
+    its first wildcard lie on one path, so a rule is never withheld from an author who may need it.
     """
     for path in paths:
         parts = path.split("/")
         is_file = "." in parts[-1].lstrip(".")
+        if is_file:
+            if rule_covers(rule, path):
+                return True
+            continue
         for glob in rule["globs"]:
             if PurePosixPath(path).full_match(glob):
                 return True
-            if is_file:
-                continue
             prefix = _literal_prefix(glob)
             shorter = min(len(prefix), len(parts))
             if prefix[:shorter] == parts[:shorter]:
@@ -434,7 +546,7 @@ def author_rules_guidance(knowledge: dict[str, Any] | None, paths: list[str], ru
     rules = [rule for rule in knowledge["rules"] if rule["id"] in cited or rule_may_apply(rule, paths)]
     if not rules:
         return ""
-    lines = ["", "Project rules (trusted; the reviewers check every change against them):",
+    lines = ["", "Review rules (trusted; the reviewers check every change against them). " + RULE_SOURCES_NOTE,
              "Follow each rule below whose applicable files match a file you add or change: MANDATORY rules always,",
              "NICE-TO-HAVE rules where reasonable. They apply to code you add or change; do not rewrite untouched code.",
              f"Read the full rule, with its exceptions and examples, in {rules_dir}/<RULE-ID>.md before writing code it covers."]

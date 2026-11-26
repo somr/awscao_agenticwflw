@@ -318,7 +318,7 @@ class ChangesTests(FixtureItemsTests):
         self.assertEqual(changes['changed_files'], ['app/billing/cart.py', 'app/billing/invoice.py'])
         self.assertIn(21, changes['added']['app/billing/invoice.py'])  # the history comment
         self.assertIn(19, changes['removed']['app/billing/invoice.py'])  # def fmt(amt)
-        self.assertEqual([r['id'] for r in changes['standards']['selection']['applicable']], ['COMMENTS-1', 'NAMING-1'])
+        self.assertEqual([r['id'] for r in changes['standards']['selection']['applicable']], ['CORE-1', 'CORE-2', 'CORE-3', 'CORE-4', 'NAMING-1'])
         self.assertTrue((work / 'knowledge' / 'diff-b1.patch').is_file())
         self.assertTrue((work / 'source' / 'base' / 'app/billing/invoice.py').is_file())
         on = {'file': 'app/billing/invoice.py', 'side': 'head', 'line_start': 21, 'line_end': 21}
@@ -369,6 +369,12 @@ class DraftTests(unittest.TestCase):
         self.assertEqual(parsed['replies']['T1']['body'], 'Reply T1')
         self.assertEqual(parsed['findings']['SR-new1']['anchor'], {'path': 'code.py', 'side': 'RIGHT', 'line_start': 3, 'line_end': 3})
         self.assertIn('Follow-up review of the changes', parsed['general'])
+
+    def test_a_new_finding_names_its_rule_as_core_or_project(self):
+        report = followup_report()
+        self.assertIn('Rule: COMMENTS-1 (project, MANDATORY)', fd.render_draft(report))
+        report['findings'][0]['standard_ref'] = 'CORE-1'
+        self.assertIn('Rule: CORE-1 (core, MANDATORY)', fd.render_draft(report))
 
     def test_markers_in_quoted_comments_are_hidden(self):
         report = followup_report()

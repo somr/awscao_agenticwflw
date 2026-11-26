@@ -646,7 +646,7 @@ def render_standards_section(review: dict[str, Any]) -> str:
         return ""
     counts = {status: sum(1 for value in standards["verdicts"].values() if value == status)
               for status in ("VIOLATED", "NOT_VIOLATED", "NOT_ASSESSED")}
-    lines = ["", "## Project rules", "",
+    lines = ["", "## Review rules (core and project)", "",
              f"- Applicable rules: {len(standards['applicable'])} (skipped, no matching changed file: {len(standards['skipped'])})",
              f"- Verdicts: {counts['VIOLATED']} violated, {counts['NOT_VIOLATED']} not violated, "
              f"{counts['NOT_ASSESSED']} not assessed",
@@ -1277,6 +1277,7 @@ def main() -> None:
         delivery_manifest["review_max_parallel"] = review_max_parallel
         delivery_manifest["standards"] = {
             "files": knowledge["files"],
+            "core": knowledge["core"],
             "settings": {key: value for key, value in knowledge["settings"].items() if key != "files"},
             "rounds": standards_rounds,
         }

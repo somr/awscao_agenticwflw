@@ -67,7 +67,7 @@ def build_standards_reviewer_prompt(*, repo: Path, number: int, diff_text: str, 
     share the longest common start.
     """
     diff_text = diff_for_files(diff_text, batch_files(batch))
-    return f"""Check the candidate PR diff below for repository {repo} against one batch of the project's own rules. You did not write this diff.
+    return f"""Check the candidate PR diff below for repository {repo} against one batch of the review rules: the project's own rules and the workflow's core rules. You did not write this diff.
 
 Check only the rules in the index at the end, only the changed files the index lists for each rule, and only lines the diff adds. A violation of a listed rule is a finding even without a failure scenario: describe the violated rule and the offending code in failure_scenario. Code the diff does not add is out of scope.
 The full text of each rule, with its exceptions and examples, is in {knowledge_dir}/rules/<RULE-ID>.md; read it whenever the title is not enough.

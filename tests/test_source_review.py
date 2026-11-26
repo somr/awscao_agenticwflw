@@ -694,7 +694,10 @@ class SnapshotTests(unittest.TestCase):
 
     def test_success_persists_exact_comment_hash_and_run_output(self):
         def review(work, snapshot, max_parallel, standards):
-            self.assertEqual((max_parallel, standards), (4, None))
+            self.assertEqual(max_parallel, 4)
+            # No project rules in this checkout: only the core rules apply.
+            self.assertEqual(standards['knowledge']['files'], [])
+            self.assertEqual({rule['source'] for rule in standards['knowledge']['rules']}, {'core'})
             return {'snapshot': snapshot, 'summary': 'No confirmed defects', 'findings': [],
                     'coverage_gaps': ['Missing context\n'], 'coverage_status': 'INCOMPLETE',
                     'queues': {'AUTO_FIX': [], 'HUMAN_REQUIRED': []}}
@@ -802,8 +805,10 @@ class StandardsTests(unittest.TestCase):
         rules = []
         for rule_id, level in (('A-1', 'MANDATORY'), ('A-2', 'MANDATORY'), ('B-1', 'NICE-TO-HAVE'), ('Z-1', 'MANDATORY')):
             glob = 'other/*.py' if rule_id == 'Z-1' else '*.py'
-            rules += importlib.import_module('sdlc_workflows.review_knowledge').parse_rules(RULE_TEXT.format(id=rule_id, level=level, glob=glob), 'kb/rules.md', 8192)
+            rules += [{**rule, 'source': 'project'} for rule in importlib.import_module('sdlc_workflows.review_knowledge').parse_rules(
+                RULE_TEXT.format(id=rule_id, level=level, glob=glob), 'kb/rules.md', 8192)]
         self.knowledge = {'files': [{'path': 'agentic-sdlc-pr-review-kb/rules.md', 'sha256': 'f' * 64}],
+                          'core': {'library_id': None, 'files': [], 'disabled': []},
                           'rules': rules, 'settings': {'files': ['agentic-sdlc-pr-review-kb/rules.md'],
                           'batch_max_rules': 15, 'batch_max_kb': 32, 'batch_max_files': 5, 'max_files': 32, 'max_rules': 200, 'max_rule_kb': 8}}
         self.rule_finding = {**mod.STANDARDS_FINDING_SHAPE, 'candidate_id': 'N1', 'file': 'code.py',
@@ -918,7 +923,7 @@ class StandardsTests(unittest.TestCase):
                 candidates = json.loads((self.work / 'candidates.json').read_text())
                 self.assertEqual([c['candidate_id'] for c in candidates], ['standards-b1:N1', 'standards-b1:N3'])
                 gaps = json.loads((self.work / 'reported-gaps.json').read_text())
-                self.assertEqual([g['gap'] for g in gaps], ['Project rule A-2 was not assessed in code.py'])
+                self.assertEqual([g['gap'] for g in gaps], ['Rule A-2 was not assessed in code.py'])
                 value = {'decisions': [{'candidate_id': c['candidate_id'], 'disposition': 'ACCEPT', 'reason': 'Confirmed',
                                         'finding': c} for c in candidates],
                          'coverage_gaps': [{'gap': 'Rule A-2 was not assessed', 'covers': ['G1']}]}
@@ -929,7 +934,8 @@ class StandardsTests(unittest.TestCase):
             return kwargs['validator'](value)
         with patch.object(mod, '_run_json_contract_step', side_effect=fake):
             report = mod.run_agents(self.work, self.snapshot, 4, standards)
-        self.assertIn('knowledge/ holds the project', prompts['mapper'])
+        self.assertIn('knowledge/ holds the review rules', prompts['mapper'])
+        self.assertIn('Call a CORE- rule a core rule, never a project rule.', prompts['feedback'])
         self.assertTrue(prompts['standards-b1'].rstrip().endswith(standards['indexes'][0].rstrip()))
         self.assertIn('Candidates with a standard_ref', prompts['validator'])
         by_ref = {f['standard_ref']: f for f in report['findings']}
@@ -948,7 +954,7 @@ class StandardsTests(unittest.TestCase):
         for finding in report['findings']:
             finding['placement'] = mod.place_finding(finding, mod.diff_hunks((self.work / 'diff.patch').read_text()))
         comments = mod.render_comments(report)
-        self.assertIn('Project rule: A-1 (MANDATORY)', comments)
+        self.assertIn('Rule: A-1 (project, MANDATORY)', comments)
         self.assertIn('## Suggestions outside the changed lines', comments)
         draft = mod.render_draft(report)
         general = draft.split('<!-- general -->')[1].split('<!-- end general -->')[0]
@@ -981,6 +987,8 @@ class StandardsTests(unittest.TestCase):
             return kwargs['validator'](value)
         with patch.object(mod, '_run_json_contract_step', side_effect=fake):
             report = mod.run_agents(self.work, self.snapshot, 4, standards)
+        self.assertEqual(report['standards']['core'], self.knowledge['core'])
+        self.assertEqual({r['source'] for r in report['standards']['rules']}, {'project'})
         self.assertEqual([(r['id'], r['level'], r['file'], r['covers']) for r in report['standards']['rules']],
                          [('A-1', 'MANDATORY', 'kb/rules.md', ['code.py']), ('A-2', 'MANDATORY', 'kb/rules.md', ['code.py']),
                           ('B-1', 'NICE-TO-HAVE', 'kb/rules.md', ['code.py']), ('Z-1', 'MANDATORY', 'kb/rules.md', [])])
@@ -990,7 +998,7 @@ class StandardsTests(unittest.TestCase):
         self.assertEqual(report['standards']['verdicts']['B-1'], 'VIOLATED')
         report['status'] = 'REVIEWED'
         comments = mod.render_comments(report)
-        table = comments.split('## Project rules checked')[1].split('## Coverage gaps')[0]
+        table = comments.split('## Rules checked')[1].split('## Coverage gaps')[0]
         self.assertIn('may be dropped or reworded in the published', table)
         rows = {line.split(' — ')[0].removeprefix('| '): line for line in table.splitlines() if line.startswith('| ') and ' — ' in line}
         a1 = report['findings'][0]['stable_id']
@@ -1001,18 +1009,41 @@ class StandardsTests(unittest.TestCase):
         self.assertIn('| NICE-TO-HAVE | `kb/rules.md` |', rows['B-1'])
         self.assertTrue(rows['Z-1'].endswith('| No (no changed file matches) | — |'))
         draft = mod.render_draft({**report, 'findings': [{**f, 'placement': {'mode': 'GENERAL', 'reason': 'x'}} for f in report['findings']]})
-        self.assertNotIn('Project rules checked', draft)
+        self.assertNotIn('Rules checked', draft)
 
     def test_rules_table_cells_and_the_no_rules_case(self):
-        self.assertEqual(mod.rules_table({'snapshot': self.snapshot})[-1], 'No project rules are configured for this repository.')
+        self.assertEqual(mod.rules_table({'snapshot': self.snapshot})[-1],
+                         'No rules applied: this repository has no project rules and switches off every core rule.')
         report = {'snapshot': self.snapshot, 'findings': [], 'suggestions': [], 'standards': {
-            'rules': [{'id': 'A-1', 'title': 'Use a | b\n  style', 'level': 'MANDATORY', 'file': 'kb/r.md', 'covers': ['code.py']}],
+            'rules': [{'id': 'A-1', 'title': 'Use a | b\n  style', 'level': 'MANDATORY', 'file': 'kb/r.md',
+                       'source': 'project', 'covers': ['code.py']}],
             'file_verdicts': {'A-1': {'code.py': 'VIOLATED'}},
             'not_accepted': {'A-1': [{'candidate_id': 'standards-b1:N1', 'disposition': 'DUPLICATE', 'reason': 'Same',
                                       'duplicate_of': 'SR-1234'}]}}}
         row = mod.rules_table(report)[-1]
         self.assertTrue(row.startswith('| A-1 — Use a \\| b style | MANDATORY |'))
         self.assertTrue(row.endswith('| PASS<br>1 reported violation merged into `SR-1234` |'))
+
+    def test_rendered_rule_labels_say_core_or_project(self):
+        self.assertEqual(mod.rule_lines({'standard_ref': 'CORE-1', 'rule_level': 'MANDATORY'}), ['Rule: CORE-1 (core, MANDATORY)'])
+        self.assertEqual(mod.rule_lines({'standard_ref': 'NAMING-1', 'rule_level': 'MANDATORY'}), ['Rule: NAMING-1 (project, MANDATORY)'])
+        self.assertEqual(mod.rule_lines({'standard_ref': None}), [])
+
+    def test_core_rules_come_first_and_a_disabled_one_shows_the_reason(self):
+        core_file = 'core:core_rules/maintainability.md'
+        report = {'snapshot': self.snapshot, 'findings': [], 'suggestions': [], 'standards': {
+            'rules': [{'id': 'A-1', 'title': 'Project', 'level': 'MANDATORY', 'file': 'kb/r.md', 'source': 'project', 'covers': []},
+                      {'id': 'CORE-1', 'title': 'History', 'level': 'MANDATORY', 'file': core_file, 'source': 'core',
+                       'covers': ['code.py']}],
+            'file_verdicts': {'CORE-1': {'code.py': 'NOT_VIOLATED'}},
+            'core': {'library_id': 'a' * 16, 'files': [], 'disabled': [
+                {'id': 'CORE-3', 'title': 'Helpers', 'level': 'NICE-TO-HAVE', 'file': core_file, 'reason': 'Helpers | stay local'}]}}}
+        rows = [line for line in mod.rules_table(report) if line.startswith('| ') and ' — ' in line]
+        self.assertEqual([row.split(' — ')[0] for row in rows], ['| CORE-1', '| CORE-3', '| A-1'])
+        self.assertIn('| `core: core_rules/maintainability.md` | Yes: `code.py` | PASS |', rows[0])
+        self.assertTrue(rows[1].endswith('| NICE-TO-HAVE | `core: core_rules/maintainability.md` | '
+                                         'Disabled by project: Helpers \\| stay local | — |'))
+        self.assertTrue(rows[2].endswith('| `kb/r.md` | No (no changed file matches) | — |'))
 
     def test_without_rules_no_standards_step_runs_and_the_report_is_unchanged(self):
         steps = []
@@ -1024,7 +1055,9 @@ class StandardsTests(unittest.TestCase):
             return kwargs['validator'](value)
         with patch.object(mod, '_run_json_contract_step', side_effect=fake):
             report = mod.run_agents(self.work, self.snapshot, 4)
-        self.assertEqual(steps, ['source-mapper', 'source-correctness', 'source-security', 'source-validator', 'source-feedback'])
+        # Correctness and security run in parallel, so they may finish in either order.
+        self.assertEqual((steps[0], sorted(steps[1:3]), steps[3:]),
+                         ('source-mapper', ['source-correctness', 'source-security'], ['source-validator', 'source-feedback']))
         self.assertEqual(set(report['queues']), {'AUTO_FIX', 'HUMAN_REQUIRED'})
         self.assertNotIn('standards', report)
         self.assertNotIn('suggestions', report)

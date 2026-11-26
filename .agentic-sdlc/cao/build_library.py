@@ -36,10 +36,10 @@ def library_files(package: Path = PACKAGE) -> dict[str, bytes]:
         if not path.is_file() or '__pycache__' in path.parts:
             continue
         relative = path.relative_to(package).as_posix()
-        if path.suffix == '.py' or (relative.startswith('prompts/') and path.suffix == '.md'):
+        if path.suffix == '.py' or (relative.startswith(('prompts/', 'core_rules/')) and path.suffix == '.md'):
             files[relative] = path.read_bytes()
         elif path.suffix not in ('.pyc',):
-            raise BuildError(f'{relative}: only .py modules and prompts/**/*.md belong in the library')
+            raise BuildError(f'{relative}: only .py modules, prompts/**/*.md and core_rules/*.md belong in the library')
     if '__init__.py' not in files:
         raise BuildError('the package has no __init__.py')
     return files

@@ -267,15 +267,15 @@ class RemediationTests(unittest.TestCase):
 
     def test_without_project_rules_the_remediation_prompts_are_unchanged(self):
         prompts = self.remediation_prompts()
-        self.assertNotIn('Project rules', prompts['remediate-r1'])
-        self.assertNotIn('Project rules', prompts['fix-review-r1'])
+        self.assertNotIn('Review rules', prompts['remediate-r1'])
+        self.assertNotIn('Review rules', prompts['fix-review-r1'])
 
     def test_remediator_and_fix_reviewer_are_pointed_at_the_rules_the_review_applied(self):
         _write_json(self.review_work / 'workspace/knowledge/index.json', {'applicable': []})
         prompts = self.remediation_prompts()
         knowledge = self.review_work / 'workspace' / 'knowledge'
         for step in ('remediate-r1', 'fix-review-r1'):
-            self.assertIn(f"Project rules (trusted; the review applied them): listed in {knowledge / 'index.json'}", prompts[step])
+            self.assertIn(f"Review rules (trusted; the review applied them): listed in {knowledge / 'index.json'}", prompts[step])
 
     def test_selection_can_narrow_but_not_promote(self):
         selection = Path(self.temp.name) / 'selection.json'

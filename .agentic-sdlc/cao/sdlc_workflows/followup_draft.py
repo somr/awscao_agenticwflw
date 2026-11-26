@@ -41,7 +41,8 @@ def new_finding_comment(finding: dict) -> str:
              f"**Why it matters:** {finding['consequence']}", "",
              f"**Fix direction:** {finding['remediation_direction']}"]
     if finding.get("standard_ref"):
-        lines += ["", f"Project rule: {finding['standard_ref']} ({finding.get('rule_level')})"]
+        source = "core" if finding["standard_ref"].startswith("CORE-") else "project"
+        lines += ["", f"Rule: {finding['standard_ref']} ({source}, {finding.get('rule_level')})"]
     lines += ["", "<details><summary>Review details</summary>", "",
               f"- Finding: `{finding['stable_id']}` ({finding['category']}, confidence {finding['confidence']:.2f})",
               f"- Evidence: {finding['source_evidence']}",
