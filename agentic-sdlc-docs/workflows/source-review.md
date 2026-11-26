@@ -252,7 +252,7 @@ evidence behind them:
 ```text
 agentic-sdlc-records/source-review/<repo>-pr<N>/<run-id>/    results (not ignored by Git)
 ├── code-review.json       canonical, routed feedback
-├── comments.md            full local review with commit-specific source links (audit copy)
+├── comments.md            full local review with commit-specific source links and the rules table (audit copy, never published)
 ├── review-draft.md        editable publication draft, ordered by what needs attention
 └── publication.json       GitHub review receipt, only after publishing
 
@@ -292,7 +292,10 @@ remediation re-checks every validated finding against it. There is no global "la
 - `queues.AUTO_FIX` and `queues.HUMAN_REQUIRED`: finding IDs; with project rules also `queues.SUGGESTION`;
 - with project rules, `suggestions` (rule findings outside the lines the PR changes) and `standards`: the rule files
   with their SHA-256, the settings, the applicable and skipped rules, the batches with their rules and files,
-  `verdicts` per rule, `file_verdicts` per rule and file, and `not_assessed` as "RULE in file";
+  `verdicts` per rule, `file_verdicts` per rule and file (the standards reviewers' answers, before validation),
+  `not_assessed` as "RULE in file", `rules` (every configured rule with its title, level, rule file and the changed
+  files it covers, empty when it does not apply) and `not_accepted` (per rule, the reported violations the Finding
+  Validator rejected or merged as duplicates, with its reason);
 - `review_max_parallel`;
 - `comments_sha256`, which the publish tool checks so that an altered `comments.md` audit copy is detected.
 
@@ -575,6 +578,14 @@ and the batching are described in [Project rules for the reviewers](../reference
   not assessed in file") and makes the review `INCOMPLETE`.
 - In `comments.md` and the draft, a rule finding shows its rule and level; suggestions outside the changed lines
   have their own section in `comments.md` and are listed in the general comment.
+- `comments.md` ends with a "Project rules checked" table for the human reviewer, with one row per configured rule:
+  its rule file, whether it applies (the changed files its patterns match) and its result after validation. The
+  result is `VIOLATED` with links to the accepted findings, `PASS` when every covered file was checked and no
+  finding was accepted, or `NOT ASSESSED` with the files not checked; it also names suggestions outside the changed
+  lines and reported violations the Finding Validator rejected or merged. `PASS` means no violation was found in the
+  lines the PR adds or changes, not that the whole file complies. The table is written once by the run: the draft
+  and the published review do not contain it, and findings it lists may later be dropped or reworded in the draft.
+  Without `review_knowledge`, it says that no project rules are configured.
 - [Source remediation](source-remediation.md) points its remediator and fix reviewer at the rules the review staged.
 
 Without `review_knowledge`, no standards step runs and the results have no `standards`, `suggestions` or

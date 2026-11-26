@@ -311,6 +311,18 @@ must appear exactly once across covers and snapshot_restatements.
     findings = [route_finding(d["finding"], snapshot, mapping, levels)
                 for d in adjudicated["decisions"] if d["disposition"] == "ACCEPT"]
     require(len({f["stable_id"] for f in findings}) == len(findings), "Unresolved duplicate findings")
+    # Rule violations the validator did not accept, kept for the rules table in comments.md.
+    accepted = {f["candidate_id"]: f["stable_id"] for f in findings}
+    cited = {c["candidate_id"]: c.get("standard_ref") for c in candidates}
+    not_accepted: dict[str, list[dict]] = {}
+    for decision in adjudicated["decisions"]:
+        ref = cited.get(decision["candidate_id"])
+        if ref and decision["disposition"] != "ACCEPT":
+            entry = {"candidate_id": decision["candidate_id"], "disposition": decision["disposition"],
+                     "reason": decision["reason"]}
+            if decision["disposition"] == "DUPLICATE":
+                entry["duplicate_of"] = accepted.get(decision.get("duplicate_of"))
+            not_accepted.setdefault(ref, []).append(entry)
     # The same rule reported twice outside the changed lines is one suggestion.
     known = {f["stable_id"] for f in findings}
     unique: list[dict] = []
@@ -360,6 +372,7 @@ Mention coverage limitations in the summary when present.
               "queues": {route: [f["stable_id"] for f in findings if f["route"] == route] for route in routes}}
     if standards is not None:
         knowledge, selection = standards["knowledge"], standards["selection"]
+        covers = {rule["id"]: rule["covers"] for rule in selection["applicable"]}
         report["suggestions"] = suggestions
         report["standards"] = {
             "files": knowledge["files"],
@@ -370,6 +383,10 @@ Mention coverage limitations in the summary when present.
             "verdicts": {rule_id: rule_status(per_file) for rule_id, per_file in sorted(file_verdicts.items())},
             "file_verdicts": {rule_id: dict(sorted(per_file.items())) for rule_id, per_file in sorted(file_verdicts.items())},
             "not_assessed": not_assessed_pairs(file_verdicts),
+            # Every configured rule, for the rules table: covers is empty for a rule no changed file matches.
+            "rules": [{"id": rule["id"], "title": rule["title"], "level": rule["level"], "file": rule["file"],
+                       "covers": covers.get(rule["id"], [])} for rule in knowledge["rules"]],
+            "not_accepted": {rule_id: not_accepted[rule_id] for rule_id in sorted(not_accepted)},
         }
     return report
 
@@ -400,9 +417,61 @@ def render_comments(report: dict) -> str:
         lines.extend(["", "## Suggestions outside the changed lines (not validated, non-blocking)", ""])
         lines += [f"- {finding_link(s, snapshot)} — {s['standard_ref']}: **{s['title']}** — {s['comment']}"
                   for s in report["suggestions"]]
+    lines += rules_table(report)
     if report["coverage_gaps"]:
         lines.extend(["", "## Coverage gaps", ""] + [f"- {g}" for g in report["coverage_gaps"]])
     return "\n".join(lines) + "\n"
+
+
+def table_cell(text: str) -> str:
+    return " ".join(str(text).split()).replace("|", "\\|")
+
+
+def rule_result(rule: dict, report: dict) -> str:
+    """One rule's outcome after validation: its accepted findings, else PASS when every covered file was checked."""
+    snapshot, standards = report["snapshot"], report["standards"]
+    rule_id = rule["id"]
+    verdicts = standards["file_verdicts"].get(rule_id, {})
+    violations = [f for f in report["findings"] if f.get("standard_ref") == rule_id]
+    outside = [s for s in report.get("suggestions", []) if s["standard_ref"] == rule_id]
+    unchecked = [path for path in rule["covers"] if verdicts.get(path, "NOT_ASSESSED") == "NOT_ASSESSED"]
+    parts = []
+    if violations:
+        parts.append("VIOLATED: " + ", ".join(f"`{f['stable_id']}` {finding_link(f, snapshot)} ({f['severity']})"
+                                              for f in violations))
+    elif not unchecked:
+        parts.append("PASS")
+    if unchecked:
+        parts.append("NOT ASSESSED: " + ", ".join(f"`{path}`" for path in unchecked))
+    if outside:
+        parts.append("Suggestion outside the changed lines: " + ", ".join(finding_link(s, snapshot) for s in outside))
+    dropped = standards.get("not_accepted", {}).get(rule_id, [])
+    rejected = [d for d in dropped if d["disposition"] == "REJECT"]
+    if rejected:
+        parts.append(f"{len(rejected)} reported violation(s) rejected on validation")
+    for duplicate in (d for d in dropped if d["disposition"] == "DUPLICATE"):
+        parts.append(f"1 reported violation merged into `{duplicate['duplicate_of']}`")
+    return "<br>".join(table_cell(part) for part in parts)
+
+
+def rules_table(report: dict) -> list[str]:
+    """Every project rule with its document, whether it applies and its outcome. Local record only, never published."""
+    standards = report.get("standards")
+    if standards is None:
+        return ["", "## Project rules checked", "", "No project rules are configured for this repository."]
+    lines = ["", "## Project rules checked", "",
+             "Generated by the review run. Findings listed here may be dropped or reworded in the published",
+             "GitHub review. PASS means no violation was found in the lines this PR adds or changes.", "",
+             "| Rule | Level | Document | Applies | Result |", "|---|---|---|---|---|"]
+    for rule in standards["rules"]:
+        name = table_cell(f"{rule['id']} — {rule['title']}")
+        if rule["covers"]:
+            applies = "Yes: " + ", ".join(f"`{table_cell(path)}`" for path in rule["covers"])
+            result = rule_result(rule, report)
+        else:
+            applies, result = "No (no changed file matches)", "—"
+        lines.append(f"| {name} | {rule['level']} | `{table_cell(rule['file'])}` | {applies} | {result} |")
+    return lines
 
 
 # --- Placement beside the code and the editable publication draft ------------
