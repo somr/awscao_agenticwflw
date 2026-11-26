@@ -6,6 +6,7 @@ import tempfile
 import types
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / '.agentic-sdlc/cao'))
@@ -38,6 +39,17 @@ def rule_file(*rules):
 
 
 class RepoCase(unittest.TestCase):
+    """A temporary repository. Without the core rules unless a test case sets core_rules = True."""
+    core_rules = False
+
+    def setUp(self):
+        if not self.core_rules:
+            empty = tempfile.TemporaryDirectory()
+            self.addCleanup(empty.cleanup)
+            stopper = patch.object(rk, 'CORE_RULES_DIR', Path(empty.name))
+            stopper.start()
+            self.addCleanup(stopper.stop)
+
     def make_repo(self, files, knowledge=None, project_extra=None):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -98,8 +110,7 @@ class ParseTest(unittest.TestCase):
     def test_the_sample_rule_file_parses(self):
         path = ROOT / KB / 'code-readability.md'
         rules = rk.parse_rules(path.read_text(encoding='utf-8'), f'{KB}/code-readability.md', 8192)
-        self.assertEqual([(r['id'], r['level'], r['domain']) for r in rules],
-                         [('NAMING-1', 'MANDATORY', 'Readability'), ('COMMENTS-1', 'MANDATORY', 'Maintainability')])
+        self.assertEqual([(r['id'], r['level'], r['domain']) for r in rules], [('NAMING-1', 'MANDATORY', 'Readability')])
         self.assertEqual(rules[0]['title'], 'Identifiers are full, self-explanatory names')
         self.assertEqual(rules[0]['globs'], ['app/**/*.py', 'app/**/*.js', 'app/**/*.scala'])
         self.assertTrue(rules[0]['text'].startswith('## NAMING-1 - [MANDATORY]'))
@@ -115,6 +126,17 @@ class ParseTest(unittest.TestCase):
         body = '```markdown\n## not a rule\n### Not a section\n```'
         rules = self.parse(rule_file(rule('A-1', body=body), rule('A-2')))
         self.assertEqual([r['id'] for r in rules], ['A-1', 'A-2'])
+
+    def test_excluded_files_section_is_optional_and_parsed(self):
+        text = rule('A-1', sections=rk.RULE_SECTIONS[:1] + ('Excluded files',) + rk.RULE_SECTIONS[1:])
+        text = text.replace('### Excluded files\n\nText.', '### Excluded files\n\n- `app/generated/**`')
+        parsed = self.parse(rule_file(text))[0]
+        self.assertEqual((parsed['globs'], parsed['excluded']), (['app/**/*.py'], ['app/generated/**']))
+        self.assertEqual(self.parse(rule_file(rule('A-2')))[0]['excluded'], [])
+        with self.assertRaisesRegex(WorkflowContractError, 'excluded files must be'):
+            self.parse(rule_file(text.replace('- `app/generated/**`', 'app/generated/**')))
+        with self.assertRaisesRegex(WorkflowContractError, 'excluded file must be a relative glob'):
+            self.parse(rule_file(text.replace('app/generated/**', '../x/**')))
 
     def test_format_deviations_are_rejected(self):
         cases = {
@@ -144,7 +166,7 @@ class ParseTest(unittest.TestCase):
 
 
 class LoadTest(RepoCase):
-    def test_without_review_knowledge_nothing_is_loaded(self):
+    def test_without_review_knowledge_or_core_rules_nothing_is_loaded(self):
         self.assertIsNone(rk.load_review_knowledge(self.make_repo({})))
 
     def test_rules_from_several_files_are_loaded_sorted_with_digests(self):
@@ -192,9 +214,144 @@ class LoadTest(RepoCase):
         with self.assertRaisesRegex(WorkflowContractError, 'set in both'):
             rk.load_review_knowledge(repo)
 
+
+
+class CoreRulesTest(RepoCase):
+    """The core rules shipped in the library: their format, loading beside project rules, and exclusions."""
+    core_rules = True
+
+    def test_the_core_rules_parse_within_the_size_limit(self):
+        files, rules = rk.load_core_rules()
+        self.assertEqual([f['path'] for f in files], ['core:core_rules/maintainability.md'])
+        self.assertEqual(len(files[0]['sha256']), 64)
+        self.assertEqual([(r['id'], r['level'], r['domain']) for r in rules],
+                         [('CORE-1', 'MANDATORY', 'Maintainability'), ('CORE-2', 'MANDATORY', 'Maintainability'),
+                          ('CORE-3', 'NICE-TO-HAVE', 'Reusability'), ('CORE-4', 'NICE-TO-HAVE', 'Maintainability')])
+        for rule in rules:
+            with self.subTest(rule=rule['id']):
+                self.assertEqual(rule['source'], 'core')
+                self.assertLessEqual(len(rule['text'].encode()), 8 * 1024)
+                self.assertIn('**/*.py', rule['globs'])
+                self.assertIn('**/*.java', rule['globs'])
+                self.assertIn('**/node_modules/**', rule['excluded'])
+        placement = rules[2]
+        self.assertNotIn('**/*.c', placement['globs'])
+        self.assertIn('**/tests/**', placement['excluded'])
+
+    def test_without_review_knowledge_the_core_rules_apply_with_default_settings(self):
+        knowledge = rk.load_review_knowledge(self.make_repo({}))
+        self.assertEqual([r['id'] for r in knowledge['rules']], ['CORE-1', 'CORE-2', 'CORE-3', 'CORE-4'])
+        self.assertEqual(knowledge['settings'], rk.default_knowledge_settings())
+        self.assertEqual(knowledge['files'], [])
+        self.assertEqual([f['path'] for f in knowledge['core']['files']], ['core:core_rules/maintainability.md'])
+
+    def test_core_and_project_rules_are_merged_and_only_project_rules_count_against_max_rules(self):
+        repo = self.make_repo({'a.md': rule_file(rule('A-1'))}, {'files': [f'{KB}/a.md'], 'max_rules': 1})
+        knowledge = rk.load_review_knowledge(repo)
+        self.assertEqual([(r['id'], r['source']) for r in knowledge['rules']],
+                         [('A-1', 'project'), ('CORE-1', 'core'), ('CORE-2', 'core'), ('CORE-3', 'core'), ('CORE-4', 'core')])
+        self.assertEqual([f['path'] for f in knowledge['files']], [f'{KB}/a.md'])
+
+    def test_a_project_rule_may_not_use_the_core_prefix(self):
+        repo = self.make_repo({'a.md': rule_file(rule('CORE-9'))}, {'files': [f'{KB}/a.md']})
+        with self.assertRaisesRegex(WorkflowContractError, 'reserved for the core rules'):
+            rk.load_review_knowledge(repo)
+
+    def test_a_core_rule_file_must_use_the_core_prefix(self):
+        folder = self.make_repo({}) / 'core'
+        folder.mkdir()
+        (folder / 'x.md').write_text(rule_file(rule('A-1')))
+        with self.assertRaisesRegex(WorkflowContractError, 'start with CORE-'):
+            rk.load_core_rules(folder)
+
+    def test_a_project_can_disable_a_core_rule_with_a_reason(self):
+        repo = self.make_repo({}, project_extra={'core_rules': {'disabled': [{'id': 'CORE-3', 'reason': ' Helpers stay local '}]}})
+        knowledge = rk.load_review_knowledge(repo)
+        self.assertEqual([r['id'] for r in knowledge['rules']], ['CORE-1', 'CORE-2', 'CORE-4'])
+        self.assertEqual(knowledge['core']['disabled'],
+                         [{'id': 'CORE-3', 'title': 'Generic helpers do not live in domain modules', 'level': 'NICE-TO-HAVE',
+                           'file': 'core:core_rules/maintainability.md', 'reason': 'Helpers stay local'}])
+        self.assertIsNone(knowledge['core']['library_id'])  # run from a source checkout, not an installed library
+
+    def test_an_empty_opt_out_disables_nothing(self):
+        for raw in ({}, {'disabled': []}):
+            with self.subTest(raw=raw):
+                knowledge = rk.load_review_knowledge(self.make_repo({}, project_extra={'core_rules': raw}))
+                self.assertEqual(len(knowledge['rules']), 4)
+                self.assertEqual(knowledge['core']['disabled'], [])
+
+    def test_the_opt_out_is_read_from_the_registry_without_a_project_file(self):
+        repo = self.make_repo({})
+        os.remove(repo / 'agentic-sdlc-project.json')
+        (repo / '.agentic-sdlc/cao/specialists.json').write_text(
+            json.dumps({'version': 1, 'core_rules': {'disabled': [{'id': 'CORE-4', 'reason': 'Tracked elsewhere'}]}}))
+        self.assertEqual([r['id'] for r in rk.load_review_knowledge(repo)['rules']], ['CORE-1', 'CORE-2', 'CORE-3'])
+
+    def test_every_core_rule_disabled_leaves_only_the_project_rules_or_nothing(self):
+        every = {'disabled': [{'id': f'CORE-{n}', 'reason': 'Not for this codebase'} for n in range(1, 5)]}
+        self.assertIsNone(rk.load_review_knowledge(self.make_repo({}, project_extra={'core_rules': every})))
+        repo = self.make_repo({'a.md': rule_file(rule('A-1'))}, {'files': [f'{KB}/a.md']}, project_extra={'core_rules': every})
+        knowledge = rk.load_review_knowledge(repo)
+        self.assertEqual([r['id'] for r in knowledge['rules']], ['A-1'])
+        self.assertEqual(len(knowledge['core']['disabled']), 4)
+
+    def test_invalid_opt_outs_stop_the_run(self):
+        entry = {'id': 'CORE-1', 'reason': 'Because'}
+        cases = {
+            'not an object': ['CORE-1'],
+            'unknown key': {'disabled': [], 'enabled': []},
+            'disabled not a list': {'disabled': entry},
+            'entry not an object': {'disabled': ['CORE-1']},
+            'missing reason': {'disabled': [{'id': 'CORE-1'}]},
+            'extra field': {'disabled': [{**entry, 'until': '2027'}]},
+            'empty reason': {'disabled': [{'id': 'CORE-1', 'reason': '  '}]},
+            'reason not text': {'disabled': [{'id': 'CORE-1', 'reason': 3}]},
+            'reason too long': {'disabled': [{'id': 'CORE-1', 'reason': 'x' * 501}]},
+            'unknown rule': {'disabled': [{'id': 'CORE-99', 'reason': 'Because'}]},
+            'project rule id': {'disabled': [{'id': 'NAMING-1', 'reason': 'Because'}]},
+            'repeated rule': {'disabled': [entry, entry]},
+        }
+        for name, raw in cases.items():
+            with self.subTest(case=name), self.assertRaises(WorkflowContractError):
+                rk.load_review_knowledge(self.make_repo({}, project_extra={'core_rules': raw}))
+
+    def test_the_opt_out_in_both_files_is_refused(self):
+        repo = self.make_repo({}, project_extra={'core_rules': {'disabled': []}})
+        (repo / '.agentic-sdlc/cao/specialists.json').write_text(json.dumps({'version': 1, 'core_rules': {'disabled': []}}))
+        with self.assertRaisesRegex(WorkflowContractError, 'set in both'):
+            rk.load_review_knowledge(repo)
+
+    def test_the_library_id_comes_from_the_installed_library_folder(self):
+        self.assertEqual(rk.core_library_id(Path('/x/sdlc-lib/fd86f01d99c86ea8/sdlc_workflows/core_rules')), 'fd86f01d99c86ea8')
+        self.assertIsNone(rk.core_library_id(Path('/repo/.agentic-sdlc/cao/sdlc_workflows/core_rules')))
+
+    def test_the_staged_audit_index_records_the_core_rules(self):
+        repo = self.make_repo({}, project_extra={'core_rules': {'disabled': [{'id': 'CORE-3', 'reason': 'Local helpers'}]}})
+        knowledge = rk.load_review_knowledge(repo)
+        selection = rk.select_rules(knowledge, ['app/x.py'])
+        rk.stage_rules(rk.build_batches(selection['applicable'], knowledge['settings']), selection, knowledge, repo / 'staged')
+        audit = json.loads((repo / 'staged/index.json').read_text())
+        self.assertEqual(audit['core'], knowledge['core'])
+        self.assertEqual([rule['id'] for rule in audit['applicable']], ['CORE-1', 'CORE-2', 'CORE-4'])
+
     def test_the_real_project_configuration_loads(self):
         knowledge = rk.load_review_knowledge(ROOT)
-        self.assertEqual([r['id'] for r in knowledge['rules']], ['COMMENTS-1', 'NAMING-1'])
+        self.assertEqual([r['id'] for r in knowledge['rules']], ['CORE-1', 'CORE-2', 'CORE-3', 'CORE-4', 'NAMING-1'])
+
+    def test_excluded_files_are_not_covered(self):
+        rules = rk.load_core_rules()[1]
+        changed = ['app/pay.py', 'app/tests/test_pay.py', 'web/node_modules/lib/a.js', 'web/app.min.js',
+                   'src/main/java/Pay.java', 'src/test/java/PayTest.java', 'native/codec.c']
+        selection = rk.select_rules({'rules': rules}, changed)
+        covers = {rule['id']: rule['covers'] for rule in selection['applicable']}
+        self.assertEqual(covers['CORE-1'], ['app/pay.py', 'app/tests/test_pay.py', 'native/codec.c',
+                                            'src/main/java/Pay.java', 'src/test/java/PayTest.java'])
+        self.assertEqual(covers['CORE-3'], ['app/pay.py', 'src/main/java/Pay.java'])
+        placement = rules[2]
+        self.assertFalse(rk.rule_may_apply(placement, ['app/tests/test_pay.py']))
+        self.assertTrue(rk.rule_may_apply(placement, ['app/pay.py']))
+        # A folder is matched generously: its files may still be covered.
+        self.assertTrue(rk.rule_may_apply(placement, ['app/tests']))
 
 
 class SelectTest(unittest.TestCase):

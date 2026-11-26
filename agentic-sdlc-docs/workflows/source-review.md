@@ -14,7 +14,7 @@ review, with a comment beside the code for each finding it can place.
 | | |
 |---|---|
 | Registered name | `source_review` |
-| Agents | Context Mapper, Correctness Reviewer, Security Reviewer, Standards Reviewer (only with [project rules](#project-rules)), Finding Validator, Feedback Author (six profiles) |
+| Agents | Context Mapper, Correctness Reviewer, Security Reviewer, Standards Reviewer (with [core or project rules](#project-rules)), Finding Validator, Feedback Author (six profiles) |
 | Done by Python | Pinning the PR, exporting the source, the routing gate, placing findings in the diff, rendering the artifacts, publication |
 | Requires | A GitHub PR URL, or a local committed repository in fixture mode |
 | Human gate | A person edits `review-draft.md` and runs the publish command; a person decides the `HUMAN_REQUIRED` findings. Nothing approves, requests changes on or merges the PR. |
@@ -32,7 +32,7 @@ flowchart TD
     A --> B(["Context Mapper"])
     B --> C(["Correctness Reviewer"])
     B --> D(["Security Reviewer"])
-    B --> S(["Standards Reviewers<br/>(project rules, one per batch)"])
+    B --> S(["Standards Reviewers<br/>(core and project rules, one per batch)"])
     C --> E(["Finding Validator"])
     D --> E
     S --> E
@@ -44,7 +44,7 @@ flowchart TD
     P --> H[("code-review.json, comments.md<br/>and review-draft.md")]
     H --> I[("AUTO_FIX queue")]
     H --> J[("HUMAN_REQUIRED queue")]
-    H --> SQ[("SUGGESTION queue<br/>(project rules only)")]
+    H --> SQ[("SUGGESTION queue<br/>(with rules only)")]
     H -.-> K[/"Person edits the draft<br/>and publishes it"\]
     classDef wf fill:#dbeafe,stroke:#1d4ed8,stroke-width:2px,color:#000000
     classDef py fill:#f3f4f6,stroke:#374151,color:#000000
@@ -264,7 +264,7 @@ agentic-sdlc-records/source-review/<repo>-pr<N>/<run-id>/    results (not ignore
     ├── source/base/ and source/head/
     ├── diff.patch and snapshot.json
     ├── mapping.json, candidates.json, reported-gaps.json, adjudication.json, routed-findings.json
-    ├── knowledge/          only with project rules: rules/<RULE-ID>.md, index-b<k>.md and diff-b<k>.patch per batch, index.json
+    ├── knowledge/          only with rules (core or project): rules/<RULE-ID>.md, index-b<k>.md and diff-b<k>.patch per batch, index.json
     └── .agentic-sdlc/runtime/<role>/    each agent's answer, raw output and stabilization log
 ```
 
@@ -289,12 +289,13 @@ remediation re-checks every validated finding against it. There is no global "la
 - `draft_sha256`, which shows whether `review-draft.md` was edited before publication;
 - `findings`, each with location, `placement` (see below), severity, confidence, trigger, evidence, consequence, fix direction,
   verification method, eligibility fields and routing reasons;
-- `queues.AUTO_FIX` and `queues.HUMAN_REQUIRED`: finding IDs; with project rules also `queues.SUGGESTION`;
-- with project rules, `suggestions` (rule findings outside the lines the PR changes) and `standards`: the rule files
-  with their SHA-256, the settings, the applicable and skipped rules, the batches with their rules and files,
+- `queues.AUTO_FIX` and `queues.HUMAN_REQUIRED`: finding IDs; with rules (core or project) also `queues.SUGGESTION`;
+- with rules, `suggestions` (rule findings outside the lines the PR changes) and `standards`: the project rule files
+  with their SHA-256, `core` (the library id, the core rule files with their SHA-256 and the disabled core rules with
+  their reasons), the settings, the applicable and skipped rules, the batches with their rules and files,
   `verdicts` per rule, `file_verdicts` per rule and file (the standards reviewers' answers, before validation),
-  `not_assessed` as "RULE in file", `rules` (every configured rule with its title, level, rule file and the changed
-  files it covers, empty when it does not apply) and `not_accepted` (per rule, the reported violations the Finding
+  `not_assessed` as "RULE in file", `rules` (every enabled rule with its title, level, rule file, `source` (`core`
+  or `project`) and the changed files it covers, empty when it does not apply) and `not_accepted` (per rule, the reported violations the Finding
   Validator rejected or merged as duplicates, with its reason);
 - `review_max_parallel`;
 - `comments_sha256`, which the publish tool checks so that an altered `comments.md` audit copy is detected.
@@ -565,31 +566,35 @@ mode.
 
 ### Project rules
 
-Source review reads `review_knowledge` from `agentic-sdlc-project.json` in `repository_root`, never from the PR, so a
-PR that edits a rule file does not change the rules used to review it. The rule files, their format, the settings
-and the batching are described in [Project rules for the reviewers](../reference/project-rules.md).
+Source review applies the [core rules](../reference/project-rules.md#core-rules) from the installed workflow
+library, and the project's own rules from `review_knowledge` in `agentic-sdlc-project.json` in `repository_root`,
+never from the PR, so a PR that edits a rule file does not change the rules used to review it. `core_rules` in the
+same file can switch a core rule off, with a reason. The rule files, their format, the settings and the batching are
+described in [Project rules for the reviewers](../reference/project-rules.md).
 
 - The rules whose patterns match a changed file are staged in the workspace (`knowledge/`), and each standards batch
   gets its index and its part of the diff (`knowledge/diff-b<k>.patch`).
 - Rule findings on changed lines go to the Finding Validator with the other candidates, which accepts them when the
   added code violates the rule. Rule findings outside the changed lines become suggestions (see
   [Routing policy](#routing-policy)).
-- A rule and file still without a verdict after the repair turn is reported as a coverage gap ("Project rule X was
-  not assessed in file") and makes the review `INCOMPLETE`.
-- In `comments.md` and the draft, a rule finding shows its rule and level; suggestions outside the changed lines
-  have their own section in `comments.md` and are listed in the general comment.
-- `comments.md` ends with a "Project rules checked" table for the human reviewer, with one row per configured rule:
-  its rule file, whether it applies (the changed files its patterns match) and its result after validation. The
+- A rule and file still without a verdict after the repair turn is reported as a coverage gap ("Rule X was not
+  assessed in file") and makes the review `INCOMPLETE`.
+- In `comments.md` and the draft, a rule finding shows its rule, whether it is a core or a project rule, and its
+  level (`Rule: CORE-1 (core, MANDATORY)`); suggestions outside the changed lines have their own section in
+  `comments.md` and are listed in the general comment.
+- `comments.md` ends with a "Rules checked" table for the human reviewer, with one row per rule, core rules first:
+  its rule file (`core: core_rules/<file>.md` for a core rule), whether it applies (the changed files its patterns match) and its result after validation. The
   result is `VIOLATED` with links to the accepted findings, `PASS` when every covered file was checked and no
   finding was accepted, or `NOT ASSESSED` with the files not checked; it also names suggestions outside the changed
   lines and reported violations the Finding Validator rejected or merged. `PASS` means no violation was found in the
   lines the PR adds or changes, not that the whole file complies. The table is written once by the run: the draft
   and the published review do not contain it, and findings it lists may later be dropped or reworded in the draft.
-  Without `review_knowledge`, it says that no project rules are configured.
+  A core rule the project switched off has a row "Disabled by project: <reason>".
 - [Source remediation](source-remediation.md) points its remediator and fix reviewer at the rules the review staged.
 
-Without `review_knowledge`, no standards step runs and the results have no `standards`, `suggestions` or
-`SUGGESTION` queue.
+Without `review_knowledge` the core rules still apply. Only when the project has no rules of its own and switches
+off every core rule does no standards step run; the results then have no `standards`, `suggestions` or `SUGGESTION`
+queue, and the table says that no rules applied.
 
 ### Local fixture
 
@@ -620,7 +625,8 @@ cannot be previewed or published, because there is no GitHub PR.
   account and inherit its global configuration. Use a dedicated provider account or container if you must isolate
   a hostile repository.
 - Both snapshots are UTF-8 text exports; whatever cannot be exported becomes a coverage gap.
-- Project rules come from `repository_root`, not from the PR, and their SHA-256 are recorded in `code-review.json`.
+- Project rules come from `repository_root`, not from the PR, and core rules from the installed library; their
+  SHA-256 (and the library id) are recorded in `code-review.json`.
 - Incomplete agent execution never becomes an empty review. A JSON or contract defect gets one repair attempt;
   an execution failure writes `failure.json` to the working folder, creates no results folder and fails the CAO run.
 - Only this run's step terminals are cleaned up. The workflow never restarts the CAO server, cleans up shared
@@ -630,7 +636,7 @@ cannot be previewed or published, because there is no GitHub PR.
 ## Tests
 
 The suite covers routing overrides, contracts, validation accounting, deduplication, source export from real Git
-commits, preservation of a dirty checkout, write-guard symlink escapes, the pipeline with and without project rules (batches, per-file verdicts, suggestions), parallel reviewers, coverage
+commits, preservation of a dirty checkout, write-guard symlink escapes, the pipeline with and without rules (batches, per-file verdicts, suggestions, core rules and the opt-out), parallel reviewers, coverage
 propagation, placement in the diff, draft parsing and reviewer edits, the GitHub call allow-list, the per-finding
 check after the PR moves (with real Git commits), publication retries, the results and working folders (naming,
 publishing from the results folder, refusing the wrong folder or another run's report) and failed-run evidence:

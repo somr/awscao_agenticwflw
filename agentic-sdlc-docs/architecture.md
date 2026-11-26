@@ -114,7 +114,7 @@ The maintained modules are under [`.agentic-sdlc/cao/sdlc_workflows/`](../.agent
 | `runtime.py` | CAO steps, answer-file delivery, completion checks, bounded JSON repair and terminal cleanup |
 | `verification.py`, `remediation.py` | Trusted verification runner and the remediator's output contract, shared by Delivery and Source remediation |
 | `source_review_contracts.py`, `review_comments.py`, `source_remediation_support.py` | Source-review finding contracts and routing; comment identity, markers and placement beside the code (Source review and the follow-up); remediation helpers shared with the publishers |
-| `review_knowledge.py`, `delivery_standards.py` | [Project rules](reference/project-rules.md): loading, selection, batches and per-file verdicts; Delivery's standards review rounds |
+| `review_knowledge.py`, `delivery_standards.py`, `core_rules/` | [Core and project rules](reference/project-rules.md): loading, the core rules and their opt-out, selection, batches and per-file verdicts; Delivery's standards review rounds |
 | `artifacts.py`, `validation.py`, `errors.py` | Evidence files, digests, validation helpers and error types |
 | `source_config.py` | Project-file loading and source-root and write-profile validation for Planning, Delivery and Source remediation; the hook carries a standalone copy checked by parity tests |
 | `agent_settings.py` | The project's provider and model per agent profile, validated and resolved once per run; the runtime applies them to every agent call ([agent settings](reference/agent-settings.md)) |
@@ -218,7 +218,7 @@ flowchart TD
     INT --> COMMIT["Commit and verify"]
     IMP --> COMMIT
     COMMIT -->|Pass| ART["Write local PR artifacts"]
-    ART --> REVIEW(["Independent PR Reviewer and<br/>standards reviewers (project rules)"])
+    ART --> REVIEW(["Independent PR Reviewer and<br/>standards reviewers (core and project rules)"])
     COMMIT -->|First verification failure| REPAIR(["One implementation repair turn"])
     REPAIR --> COMMIT
     COMMIT -->|Verification still fails| BLOCK[("BLOCKED: reason and<br/>resume point recorded")]
@@ -249,7 +249,7 @@ The supervisor proposes 1–16 ordered assignments with their dependencies and t
 
 [`specialists.json`](../.agentic-sdlc/cao/specialists.json), common to every project, connects workers to profiles and skills; the project's [`agentic-sdlc-project.json`](../agentic-sdlc-project.json) sets the source roots, write profiles and verification suites. Hybrid verification uses the deduplicated union of selected worker and skill commands; single mode uses the `application` suite. Python runs commands without a shell, with timeouts, and repeats verification after repair or remediation. The registry currently ships one general `developer` worker and AngularJS/Spark skills; those skill suites need their own project files and toolchains.
 
-With [project rules](reference/project-rules.md), standards reviewers check the added code against the project's own coding standards beside the PR reviewer, and the agents that write code get the rules that apply to their files. Protected or high-impact findings go to human handling. Exhausting automatic remediation also leads to a brief with unresolved findings, and so does a remediation round that changes nothing: its findings are escalated to the human. An agent step that breaks its contract or a repair that changes nothing ends the run `BLOCKED`; only the checks before any agent runs end it `failed`. A `BLOCKED` manifest records the reason, the resume point, the branch head and the finished tasks, so a later run with `resume=true` continues from there using only that manifest and Git. See the [Delivery guide](workflows/delivery.md#resume-a-blocked-run) for resume and [hybrid delivery](workflows/hybrid-delivery.md) for extension procedures.
+Standards reviewers check the added code against the [core rules and the project's own coding standards](reference/project-rules.md) beside the PR reviewer, and the agents that write code get the rules that apply to their files. Protected or high-impact findings go to human handling. Exhausting automatic remediation also leads to a brief with unresolved findings, and so does a remediation round that changes nothing: its findings are escalated to the human. An agent step that breaks its contract or a repair that changes nothing ends the run `BLOCKED`; only the checks before any agent runs end it `failed`. A `BLOCKED` manifest records the reason, the resume point, the branch head and the finished tasks, so a later run with `resume=true` continues from there using only that manifest and Git. See the [Delivery guide](workflows/delivery.md#resume-a-blocked-run) for resume and [hybrid delivery](workflows/hybrid-delivery.md) for extension procedures.
 
 ### Source review: an independent PR snapshot
 
@@ -262,7 +262,7 @@ flowchart TD
     SNAP --> MAP(["Context Mapper"])
     MAP --> COR(["Correctness Reviewer"])
     MAP --> SEC(["Security Reviewer"])
-    MAP --> STD(["Standards Reviewers<br/>(project rules only)"])
+    MAP --> STD(["Standards Reviewers<br/>(core and project rules)"])
     COR --> VAL(["Finding Validator<br/>accepts, rejects or deduplicates"])
     SEC --> VAL
     STD --> VAL
@@ -366,7 +366,7 @@ Tooling, project data and detailed execution evidence have separate locations:
 | `.agentic-sdlc/runtime/source-followup/<run-id>/` | Follow-up object store, snapshot, item files, agent answers and failure report; Git-ignored |
 | `agentic-sdlc-records/source-remediation/<review>-<run-id>/` | Source-remediation manifest, authorization, fix reviews, verification and Human Review Brief |
 | `.agentic-sdlc/runtime/source-remediation/<run-id>/` | Source-remediation logs and agent answers; Git-ignored |
-| `agentic-sdlc-project.json` | Per-project settings: source roots, write profiles, verification, project rules and agent settings |
+| `agentic-sdlc-project.json` | Per-project settings: source roots, write profiles, verification, project rules, core rules switched off and agent settings |
 | `agentic-sdlc-pr-review-kb/` | The project's rule files for the standards reviewers |
 | `agentic-sdlc-local-inputs/` | Requirements fixtures and the source-review and follow-up fixture generators |
 | `agentic-sdlc-docs/` | Guides, reference material and dated verification records |

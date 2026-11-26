@@ -20,7 +20,7 @@ from .artifacts import _read_json
 REGISTRY_RELATIVE_PATH = ".agentic-sdlc/cao/specialists.json"
 PROJECT_RELATIVE_PATH = "agentic-sdlc-project.json"
 # Keys that belong to one project. With a project file they may appear only there.
-PROJECT_KEYS = ("source_roots", "write_profiles", "verification", "review_knowledge", "agent_settings")
+PROJECT_KEYS = ("source_roots", "write_profiles", "verification", "review_knowledge", "agent_settings", "core_rules")
 PROJECT_FILE_VERSION = 1
 DEFAULT_SOURCE_ROOTS = ["app"]
 # Profile -> None means "all source roots". Absent config keeps the original behaviour.

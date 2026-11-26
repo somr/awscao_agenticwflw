@@ -80,7 +80,7 @@ flowchart TD
    comment, so a reply saying "done" without a change is never addressed. A rule comment is re-checked against the
    rule's text and is `ADDRESSED` only when the code no longer violates it. The judges draft a reply for the first
    three verdicts; the other two get none.
-6. **Check the changes.** At the same time, the standards reviewer checks the project rules on the changed files and
+6. **Check the changes.** At the same time, the standards reviewer checks the core and project rules on the changed files and
    the regression checker looks for behaviour the changes break, weakened or removed tests and risky edits nobody
    asked for. The check covers every change since the newest head an earlier Source review or follow-up of this PR
    checked (from their results). Without such a record it starts at the newest commit an open thread was made at. New
@@ -198,7 +198,8 @@ publishes are joined to its findings by later follow-ups, like Source review's.
 
 - **Agent settings:** the provider and model of its agents come from `agent_settings` in the trusted checkout's
   `agentic-sdlc-project.json`, never from the PR; see [Provider and model per agent profile](../reference/agent-settings.md).
-- **Project rules:** the follow-up reads the same [project rules](../reference/project-rules.md) as Source review
+- **Project rules:** the follow-up applies the same [core and project rules](../reference/project-rules.md) as Source
+  review: the core rules from the installed library (minus those `core_rules` switches off) and the project rules
   from the trusted checkout. They decide which rules the standards reviewer checks on the changed files and give the
   judges the text of the rule a comment cites. A rule that no longer exists is reported as a coverage gap.
 - **Local fixture:** `agentic-sdlc-local-inputs/source-followup/create_fixture.py <folder>` builds a trusted checkout

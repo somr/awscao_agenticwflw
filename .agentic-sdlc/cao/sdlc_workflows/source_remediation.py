@@ -242,7 +242,7 @@ def execute_source_remediation(inputs: dict, run_id: str) -> dict:
             if not (knowledge_dir / 'index.json').is_file():
                 return ''
             cited = sorted({f['standard_ref'] for f in findings if f.get('standard_ref')})
-            note = (f"\nProject rules (trusted; the review applied them): listed in {knowledge_dir / 'index.json'}, full text "
+            note = (f"\nReview rules (trusted; the review applied them): listed in {knowledge_dir / 'index.json'}, full text "
                     f"in {knowledge_dir / 'rules'}/<RULE-ID>.md. Follow them in code you add or change.")
             if cited:
                 note += f" Findings with a standard_ref violate that rule ({', '.join(cited)}): read the rule first."

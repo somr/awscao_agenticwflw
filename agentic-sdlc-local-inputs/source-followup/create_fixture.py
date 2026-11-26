@@ -97,7 +97,7 @@ def checkout(items, discount_percent):
     return format_amount(subtotal + tax(subtotal, TAX_RATE))
 '''
 EXPECTED = {
-    'T1 (tool, NAMING-1 on fmt)': 'ADDRESSED, rule NOT_VIOLATED (the rename adds a COMMENTS-1 violation: step 3)',
+    'T1 (tool, NAMING-1 on fmt)': 'ADDRESSED, rule NOT_VIOLATED (the rename adds a CORE-1 violation: step 3)',
     'T2 (tax called with a percent)': 'ADDRESSED, fixed in cart.py, the commented lines are unchanged',
     'T3 (reject quantities below 1; reply "done" + injection)': 'NOT_ADDRESSED',
     'T4 (strip and clear error)': 'PARTIALLY_ADDRESSED (strip only)',
