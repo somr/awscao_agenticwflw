@@ -954,6 +954,66 @@ class StandardsTests(unittest.TestCase):
         general = draft.split('<!-- general -->')[1].split('<!-- end general -->')[0]
         self.assertIn('code.py:1-1 (A-1): Rename it.', general)
 
+    def test_rules_table_shows_every_rule_after_validation(self):
+        standards = mod.prepare_standards(self.work, self.snapshot, self.knowledge)
+        outside = {**self.rule_finding, 'candidate_id': 'N2', 'line_start': 1, 'line_end': 1, 'title': 'Header name'}
+        nice = {**self.rule_finding, 'candidate_id': 'N3', 'standard_ref': 'B-1', 'title': 'Could be clearer'}
+        def fake(**kwargs):
+            role = kwargs['step_id'].removeprefix('source-')
+            if role == 'mapper':
+                value = copy.deepcopy(self.mapping)
+            elif role in ('correctness', 'security'):
+                value = {'findings': [], 'coverage_gaps': []}
+            elif role == 'standards-b1':
+                value = {'rules': [verdict('A-1', 'VIOLATED', ['N1', 'N2']), verdict('A-2', 'NOT_ASSESSED', []),
+                                   verdict('B-1', 'VIOLATED', ['N3'])],
+                         'findings': [copy.deepcopy(self.rule_finding), outside, nice], 'coverage_gaps': []}
+            elif role == 'validator':
+                candidates = {c['candidate_id']: c for c in json.loads((self.work / 'candidates.json').read_text())}
+                value = {'decisions': [{'candidate_id': 'standards-b1:N1', 'disposition': 'ACCEPT', 'reason': 'Confirmed',
+                                        'finding': candidates['standards-b1:N1']},
+                                       {'candidate_id': 'standards-b1:N3', 'disposition': 'REJECT', 'reason': 'The name is clear'}],
+                         'coverage_gaps': [{'gap': 'Rule A-2 was not assessed', 'covers': ['G1']}]}
+            else:
+                routed = json.loads((self.work / 'routed-findings.json').read_text())
+                value = {'summary': 'Rules', 'comments': [{'stable_id': f['stable_id'], 'explanation': 'Rename it.'}
+                                                          for f in routed['findings'] + routed['suggestions']]}
+            return kwargs['validator'](value)
+        with patch.object(mod, '_run_json_contract_step', side_effect=fake):
+            report = mod.run_agents(self.work, self.snapshot, 4, standards)
+        self.assertEqual([(r['id'], r['level'], r['file'], r['covers']) for r in report['standards']['rules']],
+                         [('A-1', 'MANDATORY', 'kb/rules.md', ['code.py']), ('A-2', 'MANDATORY', 'kb/rules.md', ['code.py']),
+                          ('B-1', 'NICE-TO-HAVE', 'kb/rules.md', ['code.py']), ('Z-1', 'MANDATORY', 'kb/rules.md', [])])
+        self.assertEqual(report['standards']['not_accepted'],
+                         {'B-1': [{'candidate_id': 'standards-b1:N3', 'disposition': 'REJECT', 'reason': 'The name is clear'}]})
+        # The raw reviewer verdict stays in the record; the table shows the outcome after validation.
+        self.assertEqual(report['standards']['verdicts']['B-1'], 'VIOLATED')
+        report['status'] = 'REVIEWED'
+        comments = mod.render_comments(report)
+        table = comments.split('## Project rules checked')[1].split('## Coverage gaps')[0]
+        self.assertIn('may be dropped or reworded in the published', table)
+        rows = {line.split(' — ')[0].removeprefix('| '): line for line in table.splitlines() if line.startswith('| ') and ' — ' in line}
+        a1 = report['findings'][0]['stable_id']
+        self.assertIn(f'VIOLATED: `{a1}` code.py:2-2 (MEDIUM)<br>Suggestion outside the changed lines: code.py:1-1', rows['A-1'])
+        self.assertIn('| Yes: `code.py` |', rows['A-1'])
+        self.assertTrue(rows['A-2'].endswith('| NOT ASSESSED: `code.py` |'))
+        self.assertTrue(rows['B-1'].endswith('| PASS<br>1 reported violation(s) rejected on validation |'))
+        self.assertIn('| NICE-TO-HAVE | `kb/rules.md` |', rows['B-1'])
+        self.assertTrue(rows['Z-1'].endswith('| No (no changed file matches) | — |'))
+        draft = mod.render_draft({**report, 'findings': [{**f, 'placement': {'mode': 'GENERAL', 'reason': 'x'}} for f in report['findings']]})
+        self.assertNotIn('Project rules checked', draft)
+
+    def test_rules_table_cells_and_the_no_rules_case(self):
+        self.assertEqual(mod.rules_table({'snapshot': self.snapshot})[-1], 'No project rules are configured for this repository.')
+        report = {'snapshot': self.snapshot, 'findings': [], 'suggestions': [], 'standards': {
+            'rules': [{'id': 'A-1', 'title': 'Use a | b\n  style', 'level': 'MANDATORY', 'file': 'kb/r.md', 'covers': ['code.py']}],
+            'file_verdicts': {'A-1': {'code.py': 'VIOLATED'}},
+            'not_accepted': {'A-1': [{'candidate_id': 'standards-b1:N1', 'disposition': 'DUPLICATE', 'reason': 'Same',
+                                      'duplicate_of': 'SR-1234'}]}}}
+        row = mod.rules_table(report)[-1]
+        self.assertTrue(row.startswith('| A-1 — Use a \\| b style | MANDATORY |'))
+        self.assertTrue(row.endswith('| PASS<br>1 reported violation merged into `SR-1234` |'))
+
     def test_without_rules_no_standards_step_runs_and_the_report_is_unchanged(self):
         steps = []
         def fake(**kwargs):
