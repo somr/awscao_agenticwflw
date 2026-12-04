@@ -62,6 +62,7 @@ Implementation design history; use the workflow guides above for current operati
 - [Frozen workflow library and prompt files](plans/workflow-library-and-prompt-files.md) (prompt files deferred)
 - [Provider and model per agent profile](plans/per-project-agent-settings.md)
 - [Core rules shipped with the workflows](plans/core-rules.md) (planned)
+- [Step output and progress log for observability](plans/step-output-observability.md) (parked)
 
 ## Verification records
 

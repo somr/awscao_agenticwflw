@@ -77,6 +77,19 @@ Assessment reference: **2026-09-21, HEAD `abcea97` plus uncommitted changes**. T
 
 **Reassess:** `grep -rn "Workflow [123]" .agentic-sdlc/` finds nothing, and the installed bundle matches the repository.
 
+## Could: show what each step produced, for observability and diagnosis
+
+**Status (2026-12-04): open, parked.** Planned in [the step-output plan](agentic-sdlc-docs/plans/step-output-observability.md); its decisions D1-D9 are proposals and nothing is built.
+
+**Finding:** From CAO 2.5.5 the run view shows each step's output, which is the agent's last chat message. Every agent step of every workflow is told to reply with a one-line confirmation such as `Written.` (`runtime._answer_file_delivery_instructions`, and the `implementer` and `remediator` profiles), so the screen shows that a step finished but not what it produced. A script cannot set a step's output, and CAO reads a script's stdout only when the run ends. Diagnosing a run therefore means opening its evidence files one by one.
+
+**Mitigation:** Two independent parts, smallest risk first:
+
+1. A **progress log** written by Python: `progress.jsonl` in the run's runtime folder, one checked record per step (step, agent, provider and model, attempt, timing, outcome or contract error, counts from the validated answer), written under a lock because steps run in parallel. Its path goes into `emit_output`.
+2. An **informative agent line** instead of `Written.`: one bounded line with what the answer holds, optionally guided per step (for example findings by severity, verdict counts, tasks). It is the agent's own claim: Python never parses it or decides anything from it, and the docs say so.
+
+**Reassess:** Check that a step's output is still the agent's last message and that scripts still cannot add step notes or events. A later CAO that can would let the checked facts appear on screen and change the plan. Confirm that every agent step still goes through `runtime._run_stabilized_step`. Before building, confirm D1-D9 and the plan's open questions, then verify live with Claude Code, Antigravity and Codex that the longer line is extracted cleanly. Also check whether CAO's early completion can show an earlier message instead of the final one.
+
 ## Won't for now: deployment automation
 
 Parallel hybrid workers exist (per-task worktrees, declared ownership, ordered merges; see [the plan](agentic-sdlc-docs/plans/parallel-hybrid-workers.md)). Deployment remains a deferred capability, not a defect in the current learning scope. It requires a separate environment-specific authority boundary, artifact-bound human approval where required, constrained credentials, idempotent operations, and recovery/rollback evidence.
