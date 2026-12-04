@@ -43,7 +43,8 @@ from .review_threads import (
     load_fixture,
     pr_records_name,
     published_findings,
-    recorded_heads,
+    recorded_checks,
+    records_search,
     select_threads,
 )
 from .runtime import (_run_json_contract_step, agent_settings_record, configure_agent_settings, run_parallel_steps,
@@ -389,7 +390,14 @@ Return {{"verdicts":[{shape}], "coverage_gaps":[]}}. The example is a schema, no
 
 # --- Check of the changes since the last checked head (F7, F9) -------------------------------
 class BaseUnknown(WorkflowContractError):
-    """No earlier checked commit is in the PR's history any more (a force-push): a new source_review is needed."""
+    """No earlier checked commit is in the PR's history any more (a force-push): a new source_review is needed.
+
+    details (written to failure.json) says what was expected and not found; explain_base_unknown adds
+    where the records were looked for and why the threads were left out."""
+
+    def __init__(self, message: str, details: dict | None = None):
+        super().__init__(message)
+        self.details = details or {}
 
 
 def is_ancestor(objects: Path, commit: str, head: str) -> bool:
@@ -405,14 +413,114 @@ def change_start(objects: Path, remote: str | None, head: str, recorded: list[st
     candidates, source = (recorded, "RECORDED_HEAD") if recorded else (thread_commits, "THREAD_COMMIT")
     if not candidates:
         raise BaseUnknown("BASE_UNKNOWN: no earlier review or follow-up of this PR is recorded and no open thread "
-                          "names a commit, so there is nothing to compare with; run source_review first")
-    usable = [c for c in sorted(set(candidates)) if fetch_commit(objects, remote, c) and is_ancestor(objects, c, head)]
+                          "names a commit, so there is nothing to compare with; run source_review first",
+                          {"case": "NOTHING_RECORDED", "head": head})
+    usable, rejected = [], []
+    for commit in sorted(set(candidates)):
+        if not fetch_commit(objects, remote, commit):
+            rejected.append({"commit": commit, "problem": "NOT_AVAILABLE"})
+        elif not is_ancestor(objects, commit, head):
+            rejected.append({"commit": commit, "problem": "NOT_IN_HISTORY"})
+        else:
+            usable.append(commit)
     if not usable:
         raise BaseUnknown(f"BASE_UNKNOWN: none of the commits checked earlier ({', '.join(c[:12] for c in candidates)}) "
-                          "is in the PR's history any more (force-push?); run a new source_review")
+                          "is in the PR's history any more (force-push?); run a new source_review",
+                          {"case": "COMMITS_GONE", "source": source, "head": head, "commits": rejected})
     distance = {c: int(git(objects, "rev-list", "--count", f"{c}..{head}").decode()) for c in usable}
     since = min(usable, key=lambda c: (distance[c], c))
     return {"commit": since, "source": source, "commits_since": distance[since]}
+
+
+SKIP_REASONS = {"NOT_REVIEWER": "started by someone outside the reviewers", "RESOLVED": "resolved",
+                "ADDRESSED_EARLIER": "answered ADDRESSED by an earlier follow-up"}
+REJECTED = {"NOT_AVAILABLE": "not available any more (no longer on GitHub, or not in the local repository)",
+            "NOT_IN_HISTORY": "not an ancestor of the head (the branch was rebased or force-pushed)"}
+
+
+def explain_base_unknown(exc: BaseUnknown, repo: Path, snapshot: dict, known_pr: bool, checks: list[dict],
+                         search: dict | None, selection: dict, conversation: dict) -> BaseUnknown:
+    """BASE_UNKNOWN with what the run expected and did not find, so a person can see the mistake (another
+    repository_root, another gh account, a rebase) and fix it. The same facts go to failure.json as details."""
+    def shown(path: str) -> str:
+        try:
+            return str(Path(path).relative_to(repo))
+        except ValueError:
+            return path
+
+    details = dict(exc.details)
+    case, head = details.get("case"), details.get("head") or snapshot["head_sha"]
+    pr = f"{snapshot['repository']} PR #{snapshot['pr_number']}" if known_pr else "this local fixture"
+    details.update(repository_root=str(repo), pr_url=snapshot.get("pr_url"),
+                   repository=snapshot.get("repository"), pr_number=snapshot.get("pr_number"))
+    lines = []
+    if case == "COMMITS_GONE":
+        by_commit: dict[str, list[str]] = {}
+        if details["source"] == "RECORDED_HEAD":
+            for check in checks:
+                by_commit.setdefault(check["head"], []).append(f"run {check['run_id']} ({shown(check['path'])})")
+            lines.append(f"BASE_UNKNOWN: earlier runs of {pr} were found, but none of the heads they checked is in "
+                         f"the PR's history at head {head[:12]} any more, so there is nothing to compare the changes with.")
+        else:
+            for item in selection["threads"]:
+                if item.get("commit"):
+                    by_commit.setdefault(item["commit"], []).append(f"thread {item.get('url') or item['thread_id']}")
+            lines.append(f"BASE_UNKNOWN: no earlier run of {pr} is recorded, and none of the commits the open threads "
+                         f"were made at is in the PR's history at head {head[:12]} any more, so there is nothing "
+                         "to compare the changes with.")
+        lines.append("Expected one of these commits to be an ancestor of the head:")
+        for rejected in details["commits"]:
+            rejected["seen_in"] = by_commit.get(rejected["commit"], [])
+            lines.append(f"  - {rejected['commit'][:12]}, {REJECTED[rejected['problem']]}; from "
+                         + ("; ".join(rejected["seen_in"]) or "unknown"))
+        lines.append("To fix: run a new source_review of the PR at its current head; its results become the "
+                     "starting point of later follow-ups.")
+        return BaseUnknown("\n".join(lines), details)
+
+    # NOTHING_RECORDED: no earlier results for this PR, and no open thread to follow up names a commit.
+    lines.append(f"BASE_UNKNOWN: found no earlier Source review or follow-up of {pr}, and no open thread to follow "
+                 "up names a commit, so there is nothing to compare the changes with.")
+    fixes = []
+    if known_pr:
+        details["searched"] = search
+        lines.append(f"Expected the results of an earlier run of {pr} under repository_root {repo}:")
+        lines.append(f"  - {shown(search['folder'])}/<run-id>/code-review.json or follow-up.json"
+                     + ("" if search["folder_exists"] else " (this folder does not exist)"))
+        lines.append(f"  - or, for reviews from before the records split, {shown(search['runtime'])}/<run-id>/code-review.json")
+        for other in search["other_pr"]:
+            lines.append(f"  Passed over {shown(other['path'])}: " + (other["problem"] if "problem" in other else
+                         f"it is for {other['repository']} PR #{other['pr_number']} (from the pr_url its run was given)"))
+        fixes.append("if Source review ran from another checkout, pass that checkout as repository_root, or copy "
+                     f"its {Path(search['folder']).name}/ folder into {shown(str(Path(search['folder']).parent))}/ here")
+        if search["other_pr"]:
+            fixes.append("if a result passed over above is this PR under another name, run the follow-up with the "
+                         "pr_url that review was given")
+    else:
+        lines.append("This local fixture's threads file names no repository and pr_number, so earlier results "
+                     "are not looked up; add both to it to use them.")
+    threads = conversation.get("threads") or []
+    skipped = [s for s in selection["skipped"] if "thread_id" in s]
+    reasons: dict[str, int] = {}
+    for item in skipped:
+        reasons[item["reason"]] = reasons.get(item["reason"], 0) + 1
+    outsiders = sorted({s["started_by"] for s in skipped if s["reason"] == "NOT_REVIEWER"})
+    no_commit = [t for t in selection["threads"] if not t.get("commit")]
+    details["threads"] = {"total": len(threads), "followed_up": len(selection["threads"]),
+                          "without_commit": len(no_commit), "skipped": reasons, "started_by_others": outsiders,
+                          "reviewers": selection["reviewers"]}
+    summary = ", ".join(f"{count} {SKIP_REASONS.get(reason, reason)}" for reason, count in sorted(reasons.items()))
+    lines.append(f"Threads on the PR: {len(threads)}; followed up: {len(selection['threads'])}"
+                 + (f" ({len(no_commit)} without a commit)" if no_commit else "")
+                 + (f"; left out: {summary}" if summary else "") + ".")
+    lines.append(f"Threads are followed up when one of these logins started them: {', '.join(selection['reviewers'])} "
+                 "(the gh account the workflow runs as, and the reviewers input)"
+                 + (f"; others started: {', '.join(outsiders)}" if outsiders else "") + ".")
+    if outsiders:
+        fixes.append("if the review was published by another account than the gh account above, log gh in as that "
+                     "account or add its login to the reviewers input")
+    fixes.append("otherwise run source_review of the PR first")
+    lines.append("To fix: " + "; ".join(fixes) + ".")
+    return BaseUnknown("\n".join(lines), details)
 
 
 def prepare_changes(objects: Path, snapshot: dict, since: str, work: Path, knowledge: dict | None) -> dict:
@@ -580,9 +688,15 @@ def main() -> None:
         published = (published_findings(repo, snapshot["repository"], snapshot["pr_number"]) if known_pr
                      else {"by_marker": {}, "by_comment": {}, "general": []})
         selection = select_threads(conversation, reviewers, published)
-        recorded = recorded_heads(repo, snapshot["repository"], snapshot["pr_number"]) if known_pr else []
+        checks = recorded_checks(repo, snapshot["repository"], snapshot["pr_number"]) if known_pr else []
+        recorded = sorted({check["head"] for check in checks})
         thread_commits = [t["commit"] for t in selection["threads"] if t.get("commit")]
-        start = change_start(objects, remote, snapshot["head_sha"], recorded, thread_commits)
+        try:
+            start = change_start(objects, remote, snapshot["head_sha"], recorded, thread_commits)
+        except BaseUnknown as exc:
+            search = records_search(repo, snapshot["repository"], snapshot["pr_number"]) if known_pr else None
+            # from None: CAO shows the traceback, and the short message it explains would come first.
+            raise explain_base_unknown(exc, repo, snapshot, known_pr, checks, search, selection, conversation) from None
         work = root / "workspace"
         export_tree(objects, snapshot["head_sha"], work / "source" / "head")
         configure_workspace(work)
@@ -634,8 +748,10 @@ def main() -> None:
                      "new_findings": len(report["findings"]), "skipped": len(report["skipped"]),
                      "changes_since": start["commit"], "coverage_gaps": len(report["coverage_gaps"])})
     except Exception as exc:
-        status = "BASE_UNKNOWN" if isinstance(exc, BaseUnknown) else "FAILED"
-        _write_json(root / "failure.json", {"status": status, "error": str(exc), "run_id": run_id})
+        failure = {"status": "FAILED", "error": str(exc), "run_id": run_id}
+        if isinstance(exc, BaseUnknown):
+            failure.update(status="BASE_UNKNOWN", details=exc.details)
+        _write_json(root / "failure.json", failure)
         raise
 
 

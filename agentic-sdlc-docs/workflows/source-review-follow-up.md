@@ -146,7 +146,7 @@ closed while the run worked; the draft can still be published.
 
 | Outcome | Meaning | What to do |
 |---|---|---|
-| `BASE_UNKNOWN` (in `failure.json`) | No earlier review or follow-up is recorded and no open thread names a commit, or none of those commits is in the PR's history any more (a force-push). | Run a new [Source review](source-review.md). |
+| `BASE_UNKNOWN` (in `failure.json`) | No earlier review or follow-up is recorded and no open thread names a commit, or none of those commits is in the PR's history any more (a rebase or force-push). The error and the `details` in `failure.json` say which case it is and what was expected: the PR it looked for, the records folder under `repository_root` and whether it exists, results passed over because they name another PR, why each thread was left out and which logins count as reviewers; or each rejected commit, why, and the run or thread it came from. | Follow the `To fix` line of the error: run from the checkout that holds the review's records, use the `gh` account (or `reviewers` login) that published it, or run a new [Source review](source-review.md). |
 | `FAILED` | The PR is closed, it moved while the threads were read, the inputs are invalid, the changes exceed 2 MB, or an agent's answer failed its contract twice. | Read `failure.json` in the runtime folder and `cao workflow result <run-id> --json`; start a new run with a fresh run ID. |
 | Run refused at once | The run ID is invalid or already used. | Use a fresh run ID. |
 

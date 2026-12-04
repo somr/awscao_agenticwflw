@@ -60,6 +60,22 @@ class ThreadsTests(unittest.TestCase):
         (folder / 'publication.json').write_text(json.dumps(receipt))
         return value
 
+    def test_records_search_reports_results_for_another_pr(self):
+        """Results passed over because they name another PR: in this PR's folder, or the same number elsewhere."""
+        self.record('review-1', [], {})
+        search = rt.records_search(self.repo, REPO, '1')
+        self.assertTrue(search['folder_exists'])
+        self.assertEqual(search['other_pr'], [])
+        self.assertEqual([c['run_id'] for c in rt.recorded_checks(self.repo, REPO, '1')], ['review-1'])
+        # The same folder name for a repository spelled differently, and a renamed repository.
+        self.assertEqual(rt.recorded_checks(self.repo, 'owner/Repo-x', '1'), [])
+        renamed = rt.records_search(self.repo, 'owner/renamed', '1')
+        self.assertFalse(renamed['folder_exists'])
+        self.assertEqual(renamed['other_pr'], [{'path': str(self.repo / rt.REVIEW_RECORDS / 'repo-pr1' / 'review-1'
+                                                            / 'code-review.json'),
+                                                'repository': REPO, 'pr_number': '1'}])
+        self.assertEqual(rt.records_search(self.repo, 'owner/renamed', '2')['other_pr'], [])
+
     def test_allow_list_is_pinned_and_refuses_other_calls(self):
         self.assertEqual(rt.ALLOWED_READS, ('user', 'pull', 'reviews', 'issue_comments', 'threads', 'files'))
         with self.assertRaises(WorkflowContractError):
@@ -310,6 +326,81 @@ class ChangesTests(FixtureItemsTests):
         # A later commit is not an ancestor of an earlier head.
         with self.assertRaisesRegex(fu.BaseUnknown, 'BASE_UNKNOWN'):
             fu.change_start(self.objects, None, self.c1, [self.snapshot['head_sha']], [])
+
+    def explained(self, exc, checks=(), search=None, selection=None, conversation=None, known_pr=True):
+        selection = selection or {'threads': [], 'skipped': [], 'reviewers': ['reviewer']}
+        return fu.explain_base_unknown(exc, self.repo, self.snapshot, known_pr, list(checks), search, selection,
+                                       conversation or {'threads': []})
+
+    def test_base_unknown_names_the_records_it_expected(self):
+        """NOTHING_RECORDED says where it looked, why each thread was left out and how to fix it (failure.json too)."""
+        with self.assertRaises(fu.BaseUnknown) as raised:
+            fu.change_start(self.objects, None, self.snapshot['head_sha'], [], [])
+        self.assertEqual(raised.exception.details['case'], 'NOTHING_RECORDED')
+        other = Path(self.temp.name) / 'other-checkout'
+        search = rt.records_search(other, 'fixture/followup', '1')
+        selection = {'threads': [], 'reviewers': ['reviewer'], 'skipped': [
+            {'thread_id': 'A', 'reason': 'NOT_REVIEWER', 'started_by': 'alice'},
+            {'thread_id': 'B', 'reason': 'NOT_REVIEWER', 'started_by': 'alice'},
+            {'thread_id': 'C', 'reason': 'RESOLVED'}, {'finding_id': 'F1', 'reason': 'ADDRESSED_EARLIER'}]}
+        exc = fu.explain_base_unknown(raised.exception, other, self.snapshot, True, [], search, selection,
+                                      {'threads': [{}, {}, {}]})
+        message = str(exc)
+        self.assertTrue(message.startswith('BASE_UNKNOWN: found no earlier Source review or follow-up of '
+                                           'fixture/followup PR #1'))
+        self.assertIn(f'under repository_root {other}:', message)
+        self.assertIn('agentic-sdlc-records/source-review/followup-pr1/<run-id>/code-review.json or follow-up.json '
+                      '(this folder does not exist)', message)
+        self.assertIn('.agentic-sdlc/runtime/source-review/<run-id>/code-review.json', message)
+        self.assertIn('Threads on the PR: 3; followed up: 0; left out: 2 started by someone outside the reviewers, '
+                      '1 resolved.', message)
+        self.assertIn('these logins started them: reviewer (the gh account', message)
+        self.assertIn('others started: alice', message)
+        self.assertIn('pass that checkout as repository_root', message)
+        self.assertIn('add its login to the reviewers input', message)
+        details = exc.details
+        self.assertEqual((details['case'], details['repository'], details['pr_number']),
+                         ('NOTHING_RECORDED', 'fixture/followup', '1'))
+        self.assertEqual(details['threads']['skipped'], {'NOT_REVIEWER': 2, 'RESOLVED': 1})
+        self.assertEqual(details['threads']['started_by_others'], ['alice'])
+        self.assertFalse(details['searched']['folder_exists'])
+        json.dumps(details)  # failure.json must be able to hold it
+
+    def test_base_unknown_for_a_fixture_without_pr_identity(self):
+        with self.assertRaises(fu.BaseUnknown) as raised:
+            fu.change_start(self.objects, None, self.snapshot['head_sha'], [], [])
+        message = str(self.explained(raised.exception, known_pr=False))
+        self.assertIn('of this local fixture', message)
+        self.assertIn('names no repository and pr_number', message)
+        self.assertNotIn('repository_root', message)
+        self.assertIn('To fix: otherwise run source_review of the PR first.', message)
+
+    def test_base_unknown_lists_every_rejected_commit(self):
+        """COMMITS_GONE names each commit, why it was rejected and which run (or thread) it came from."""
+        head, gone = self.snapshot['head_sha'], 'e' * 40
+        with self.assertRaises(fu.BaseUnknown) as raised:
+            fu.change_start(self.objects, None, self.c1, [head, gone], [])
+        self.assertEqual(raised.exception.details['commits'], [
+            {'commit': head, 'problem': 'NOT_IN_HISTORY'}, {'commit': gone, 'problem': 'NOT_AVAILABLE'}])
+        records = self.repo / rt.REVIEW_RECORDS / 'followup-pr1'
+        checks = [{'run_id': 'review-1', 'head': head, 'path': str(records / 'review-1' / 'code-review.json')}]
+        exc = self.explained(raised.exception, checks=checks)
+        message = str(exc)
+        self.assertIn('earlier runs of fixture/followup PR #1 were found, but none of the heads', message)
+        self.assertIn(f'at head {self.c1[:12]}', message)
+        self.assertIn(f'  - {head[:12]}, not an ancestor of the head (the branch was rebased or force-pushed); '
+                      'from run review-1 (agentic-sdlc-records/source-review/followup-pr1/review-1/code-review.json)',
+                      message)
+        self.assertIn(f'  - {gone[:12]}, not available any more', message)
+        self.assertIn('To fix: run a new source_review', message)
+        # Without records the commits come from the threads.
+        with self.assertRaises(fu.BaseUnknown) as raised:
+            fu.change_start(self.objects, None, self.c1, [], [head])
+        selection = {'threads': [{'thread_id': 'T1', 'url': 'https://example/t1', 'commit': head}], 'skipped': [],
+                     'reviewers': ['reviewer']}
+        message = str(self.explained(raised.exception, selection=selection))
+        self.assertIn('none of the commits the open threads were made at', message)
+        self.assertIn('from thread https://example/t1', message)
 
     def test_prepare_changes_stages_rules_and_lines(self):
         work = Path(self.temp.name) / 'changes-work'
