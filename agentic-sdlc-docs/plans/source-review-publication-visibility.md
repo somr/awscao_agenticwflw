@@ -127,3 +127,8 @@ request, where they will land, and what text the PR author will see:
 - 2026-12-04: step 5 done: `workflows/source-review.md` (results tree, step-by-step flowchart and steps 3-5 and 7,
   situations table, "The draft", "Publishing to GitHub", older-draft note under "Upgrading") and the outputs
   paragraph of `contracts/source-review-workflow.md`. The follow-up guide is unchanged (round 2).
+- 2026-12-04: merged to `main` and pushed at the user's request **before step 6**. Not yet verified live: the check
+  command, `publication-preview.md`, `--publish`, `published.md` and the "Already published" notice against a real
+  PR, and a follow-up run on comments posted with the trimmed text. Verified so far: unit tests, offline runs on
+  real records (PR #3 draft and receipt, fixture run data) and the live fixture run. Installed Source review is
+  `main` (library `ba79ad7b2163e071`). Round 2 (the follow-up draft, D7) is still to do.
