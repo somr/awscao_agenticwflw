@@ -139,17 +139,52 @@ def pr_records_name(repository: str, number: str) -> str:
                                 "repository": repository, "pr_number": str(number), "head_sha": "0" * 40})
 
 
-def recorded_heads(repo: Path, repository: str, number: str) -> list[str]:
-    """The heads earlier Source reviews and follow-ups of this PR checked, from the trusted records (F9)."""
+def _results_files(repo: Path, repository: str, number: str) -> list[Path]:
+    """Where earlier results of this PR can be: its records folder, and the runtime folder of older reviews."""
     folder = repo / REVIEW_RECORDS / pr_records_name(repository, number)
     paths = sorted(folder.glob("*/code-review.json")) + sorted(folder.glob("*/follow-up.json"))
-    paths += sorted((repo / REVIEW_RUNTIME).glob("*/code-review.json"))
-    heads = []
-    for path in paths:
-        snapshot = json.loads(path.read_text(encoding="utf-8")).get("snapshot") or {}
+    return paths + sorted((repo / REVIEW_RUNTIME).glob("*/code-review.json"))
+
+
+def recorded_checks(repo: Path, repository: str, number: str) -> list[dict]:
+    """Every earlier Source review or follow-up of this PR in the trusted records: {"run_id", "head", "path"}."""
+    checks = []
+    for path in _results_files(repo, repository, number):
+        report = json.loads(path.read_text(encoding="utf-8"))
+        snapshot = report.get("snapshot") or {}
         if _same_pr(snapshot, repository, number):
-            heads.append(sha(snapshot["head_sha"]))
-    return sorted(set(heads))
+            checks.append({"run_id": str(report.get("run_id") or path.parent.name),
+                           "head": sha(snapshot["head_sha"]), "path": str(path)})
+    return checks
+
+
+def recorded_heads(repo: Path, repository: str, number: str) -> list[str]:
+    """The heads earlier Source reviews and follow-ups of this PR checked, from the trusted records (F9)."""
+    return sorted({check["head"] for check in recorded_checks(repo, repository, number)})
+
+
+def records_search(repo: Path, repository: str, number: str) -> dict:
+    """Where recorded_checks looks for this PR's results, and the results it passed over because they name
+    another PR: everything in this PR's folder, and results of a PR with the same number elsewhere (a
+    repository renamed, or reviewed under another URL). Used to explain BASE_UNKNOWN; reads nothing else."""
+    folder = repo / REVIEW_RECORDS / pr_records_name(repository, number)
+    paths = set(_results_files(repo, repository, number))
+    for pattern in ("*/code-review.json", "*/follow-up.json"):
+        paths.update((repo / REVIEW_RECORDS).glob(f"*-pr{number}/{pattern}"))
+    other = []
+    for path in sorted(paths):
+        try:
+            snapshot = json.loads(path.read_text(encoding="utf-8")).get("snapshot") or {}
+        except (OSError, ValueError) as exc:
+            other.append({"path": str(path), "problem": f"unreadable: {exc}"})
+            continue
+        if _same_pr(snapshot, repository, number):
+            continue
+        if path.parent.parent == folder or str(snapshot.get("pr_number")) == str(number):
+            other.append({"path": str(path), "repository": snapshot.get("repository"),
+                          "pr_number": snapshot.get("pr_number")})
+    return {"folder": str(folder), "folder_exists": folder.is_dir(), "runtime": str(repo / REVIEW_RUNTIME),
+            "other_pr": other}
 
 
 def published_findings(repo: Path, repository: str, number: str) -> dict:
