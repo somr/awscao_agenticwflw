@@ -124,3 +124,6 @@ request, where they will land, and what text the PR author will see:
   published: <link>. Draft edited since: no / yes (NOT on GitHub) / unknown", printed before the check so it shows
   even when the PR is closed. Printing `published.md` instead of the JSON was not in D6; it follows D5. 474 tests
   pass. Live check is part of step 6.
+- 2026-12-04: step 5 done: `workflows/source-review.md` (results tree, step-by-step flowchart and steps 3-5 and 7,
+  situations table, "The draft", "Publishing to GitHub", older-draft note under "Upgrading") and the outputs
+  paragraph of `contracts/source-review-workflow.md`. The follow-up guide is unchanged (round 2).
