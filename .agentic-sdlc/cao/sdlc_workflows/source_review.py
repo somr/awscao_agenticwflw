@@ -403,13 +403,17 @@ def rule_lines(finding: dict) -> list[str]:
 
 def render_comments(report: dict) -> str:
     snapshot = report["snapshot"]
-    lines = ["# Source code review", "", f"Reviewed HEAD: `{snapshot['head_sha']}`",
+    lines = ["# Source code review", "",
+             "> **Audit copy, never posted to GitHub.** What is posted is controlled by `review-draft.md`; check it",
+             "> with `python3 .agentic-sdlc/scripts/publish_source_review.py <run-dir>` before `--publish`.", "",
+             f"Reviewed HEAD: `{snapshot['head_sha']}`",
              f"Status: **{report['status']}**; coverage: **{report['coverage_status']}**.",
              "", report["summary"], "", "This review does not approve the PR or execute tests."]
     for finding in report["findings"]:
         location = finding_link(finding, snapshot)
         lines.extend(["", f"## {finding['stable_id']} — {finding['severity']} — {finding['route']}",
-                      "", f"**{finding['title']}** — {location}", "", finding["comment"], "",
+                      "", f"**{finding['title']}** — {location}", "", draft_default(finding["placement"]), "",
+                      finding["comment"], "",
                       f"Evidence: {finding['source_evidence']}",
                       f"Failure scenario: {finding['failure_scenario']}",
                       f"Consequence: {finding['consequence']}",
@@ -539,6 +543,14 @@ def draft_anchor(placement: dict) -> str:
     if placement["mode"] == "GENERAL":
         return "general"
     return f"{placement['path']}:{placement['side']}:{placement['line_start']}-{placement['line_end']}"
+
+
+def draft_default(placement: dict) -> str:
+    """Where the draft starts a finding, for the audit copy; the draft's heading may change it."""
+    if placement["mode"] == "GENERAL":
+        return f"_Draft default: posted in the general comment ({placement['reason']})._"
+    return (f"_Draft default: posted beside the code at {placement['path']}:{placement['side']}:"
+            f"{placement['line_start']}-{placement['line_end']}._")
 
 
 def draft_finding_heading(finding: dict) -> str:

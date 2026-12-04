@@ -129,10 +129,14 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(report['coverage_status'], 'COMPLETE')
         self.assertEqual(len(report['queues']['AUTO_FIX']), 1)
         report['status'] = 'REVIEWED'
+        for finding in report['findings']:
+            finding['placement'] = mod.place_finding(finding, {})
         comments = mod.render_comments(report)
         self.assertIn('AUTO_FIX', comments)
         self.assertIn('/blob/' + 'b'*40, comments)
         self.assertIn('Suggested verification:', comments)
+        self.assertIn('**Audit copy, never posted to GitHub.**', comments.split('Reviewed HEAD')[0])
+        self.assertRegex(comments, r'_Draft default: posted (beside the code at \S+:(RIGHT|LEFT):\d+-\d+|in the general comment \(.+\))\._')
 
     def test_correctness_and_security_run_at_the_same_time_and_merge_in_fixed_order(self):
         both_running = threading.Barrier(2, timeout=10)
@@ -1049,6 +1053,8 @@ class StandardsTests(unittest.TestCase):
         # The raw reviewer verdict stays in the record; the table shows the outcome after validation.
         self.assertEqual(report['standards']['verdicts']['B-1'], 'VIOLATED')
         report['status'] = 'REVIEWED'
+        for finding in report['findings']:
+            finding['placement'] = mod.place_finding(finding, mod.diff_hunks((self.work / 'diff.patch').read_text()))
         comments = mod.render_comments(report)
         table = comments.split('## Rules checked')[1].split('## Coverage gaps')[0]
         self.assertIn('may be dropped or reworded in the published', table)

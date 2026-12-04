@@ -102,3 +102,6 @@ request, where they will land, and what text the PR author will see:
   line is true. 469 tests pass. Offline check on the real run `source-review-pr3-1`: its `code-review.json`
   rendered in the new form parses to the same switches and general comment as its original old-form draft. Not yet
   installed or live-run.
+- 2026-12-04: step 2 built: `comments.md` starts with an "Audit copy, never posted" banner and each finding says
+  where the draft starts it ("Draft default: posted beside the code at …" or "… in the general comment (reason)").
+  469 tests pass.
