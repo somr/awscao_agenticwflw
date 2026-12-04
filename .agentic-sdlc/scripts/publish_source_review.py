@@ -31,6 +31,11 @@ DRAFT_HEADER = re.compile(r'^<!-- cao-source-review-draft base="([0-9a-f]{40})" 
 FINDING_MARKER = re.compile(r"^<!-- finding (.*) -->$")
 ATTRIBUTE = re.compile(r'(\w+)="([^"]*)"')
 ANCHOR = re.compile(r"^(.+):(RIGHT|LEFT):([1-9][0-9]*)-([1-9][0-9]*)$")
+# The current draft's visible controls (sdlc_workflows.source_review.render_draft). Drafts written
+# before them use the HTML markers above; both stay accepted, never mixed in one draft.
+GENERAL_HEADING = "## General comment · posted as the review's main text"
+FINDING_HEADING = re.compile(r"^## (\S+) · (HIGH|MEDIUM|LOW) · Publish: (yes|no) · Where: (.+?)(?: · Reason: (.*))?$")
+HEADING_FORMAT = "`## <id> · <severity> · Publish: yes|no · Where: <path:RIGHT|LEFT:start-end or general>`"
 # The complete set of GitHub calls this tool may make; tests pin it.
 ALLOWED_CALLS = {("GET", "pulls"), ("GET", "files"), ("GET", "reviews"), ("GET", "comments"), ("POST", "reviews")}
 
@@ -93,35 +98,60 @@ def parse_draft(text: str, report: dict) -> dict:
     header = DRAFT_HEADER.match(lines[0]) if lines else None
     if not header or (header[1], header[2]) != (snapshot["base_sha"], snapshot["head_sha"]):
         raise DraftError("line 1: draft header is missing or belongs to another review")
-    known = {f["stable_id"] for f in report["findings"]}
-    general, findings, block, body = None, [], None, []
+    by_id = {f["stable_id"]: f for f in report["findings"]}
+    general, findings, block, body, forms = None, [], None, [], set()
+
+    def opening(number: int, stripped: str) -> dict | None:
+        """The block a line opens, in either form, or None; a malformed opening line is an error."""
+        if stripped in {"<!-- general -->", GENERAL_HEADING}:
+            forms.add("markers" if stripped.startswith("<!--") else "headings")
+            return {"kind": "general", "line": number}
+        if (match := FINDING_MARKER.match(stripped)):
+            attributes = dict(ATTRIBUTE.findall(match[1]))
+            if ATTRIBUTE.sub("", match[1]).strip() or set(attributes) != {"id", "publish", "anchor", "reason"}:
+                raise DraftError(f'line {number}: finding marker needs exactly id, publish, anchor and reason as key="value"')
+            if attributes["publish"] not in {"yes", "no"}:
+                raise DraftError(f'line {number}: publish must be "yes" or "no"')
+            forms.add("markers")
+            finding_id, publish, where, reason = (attributes["id"], attributes["publish"], attributes["anchor"],
+                                                  attributes["reason"])
+        elif stripped.startswith("## ") and " · Publish:" in stripped:
+            match = FINDING_HEADING.match(stripped)
+            if not match:
+                raise DraftError(f"line {number}: a finding heading must be {HEADING_FORMAT}, "
+                                 "optionally followed by ` · Reason: …`")
+            forms.add("headings")
+            finding_id, severity, publish, where, reason = match[1], match[2], match[3], match[4].strip(), match[5]
+            if finding_id in by_id and severity != by_id[finding_id]["severity"]:
+                raise DraftError(f"line {number}: severity of {finding_id} is {by_id[finding_id]['severity']}; "
+                                 "it cannot be changed in the draft")
+            if reason is not None and publish == "yes":
+                raise DraftError(f"line {number}: ` · Reason: …` is only for `Publish: no`")
+            reason = (reason or "").strip()
+        else:
+            return None
+        if finding_id not in by_id:
+            raise DraftError(f"line {number}: unknown finding {finding_id}; adding findings is not supported")
+        if any(f["id"] == finding_id for f in findings):
+            raise DraftError(f"line {number}: finding {finding_id} appears twice")
+        anchor = None
+        if where != "general":
+            parsed = ANCHOR.match(where)
+            if not parsed or int(parsed[3]) > int(parsed[4]):
+                raise DraftError(f'line {number}: the place must be "general" or path:RIGHT|LEFT:start-end')
+            anchor = {"path": parsed[1], "side": parsed[2], "line_start": int(parsed[3]), "line_end": int(parsed[4])}
+        return {"kind": "finding", "line": number, "id": finding_id, "publish": publish == "yes", "anchor": anchor,
+                "reason": reason}
+
     for number, line in enumerate(lines[1:], start=2):
         stripped = line.strip()
         if block is None:
-            if stripped == "<!-- general -->":
-                if general is not None:
+            if (opened := opening(number, stripped)) is not None:
+                if opened["kind"] == "general" and general is not None:
                     raise DraftError(f"line {number}: second general block")
-                block, body = {"kind": "general", "line": number}, []
-            elif (match := FINDING_MARKER.match(stripped)):
-                attributes = dict(ATTRIBUTE.findall(match[1]))
-                if ATTRIBUTE.sub("", match[1]).strip() or set(attributes) != {"id", "publish", "anchor", "reason"}:
-                    raise DraftError(f'line {number}: finding marker needs exactly id, publish, anchor and reason as key="value"')
-                if attributes["id"] not in known:
-                    raise DraftError(f"line {number}: unknown finding {attributes['id']}; adding findings is not supported")
-                if any(f["id"] == attributes["id"] for f in findings):
-                    raise DraftError(f"line {number}: finding {attributes['id']} appears twice")
-                if attributes["publish"] not in {"yes", "no"}:
-                    raise DraftError(f'line {number}: publish must be "yes" or "no"')
-                anchor = None
-                if attributes["anchor"] != "general":
-                    parsed = ANCHOR.match(attributes["anchor"])
-                    if not parsed or int(parsed[3]) > int(parsed[4]):
-                        raise DraftError(f'line {number}: anchor must be "general" or path:RIGHT|LEFT:start-end')
-                    anchor = {"path": parsed[1], "side": parsed[2], "line_start": int(parsed[3]),
-                              "line_end": int(parsed[4])}
-                block, body = {"kind": "finding", "line": number, "id": attributes["id"],
-                               "publish": attributes["publish"] == "yes", "anchor": anchor,
-                               "reason": attributes["reason"]}, []
+                if len(forms) > 1:
+                    raise DraftError(f"line {number}: the draft mixes headings and older HTML markers; use one form")
+                block, body = opened, []
             elif stripped.startswith("<!-- end") or stripped.startswith("<!-- finding"):
                 raise DraftError(f"line {number}: marker outside a block or malformed")
         elif stripped in {"<!-- end general -->", "<!-- end finding -->"}:
@@ -135,17 +165,20 @@ def parse_draft(text: str, report: dict) -> dict:
                     raise DraftError(f"line {block['line']}: finding {block['id']} is published but empty")
                 findings.append({**block, "body": content})
             block = None
-        elif stripped.startswith("<!-- general") or FINDING_MARKER.match(stripped) or stripped.startswith("<!-- end"):
-            raise DraftError(f"line {number}: marker inside an open {block['kind']} block")
+        elif (stripped.startswith("<!-- general") or FINDING_MARKER.match(stripped) or stripped.startswith("<!-- end")
+              or stripped == GENERAL_HEADING or (stripped.startswith("## ") and " · Publish:" in stripped)):
+            raise DraftError(f"line {number}: block start inside an open {block['kind']} block "
+                             f"(the block from line {block['line']} needs its `<!-- end {block['kind']} -->`)")
         else:
             body.append(line)
     if block is not None:
         raise DraftError(f"line {block['line']}: {block['kind']} block is not closed")
     if general is None:
         raise DraftError("the draft has no general block")
-    missing = known - {f["id"] for f in findings}
+    missing = set(by_id) - {f["id"] for f in findings}
     if missing:
-        raise DraftError(f"finding blocks removed: {sorted(missing)}; set publish=\"no\" instead")
+        switch = "`Publish: no` in its heading" if "headings" in forms else 'publish="no"'
+        raise DraftError(f"finding blocks removed: {sorted(missing)}; set {switch} instead")
     return {"general": general, "findings": findings}
 
 

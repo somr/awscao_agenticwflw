@@ -97,3 +97,8 @@ request, where they will land, and what text the PR author will see:
 ## 6. Progress log
 
 - 2026-12-04: plan written, D1-D8 agreed.
+- 2026-12-04: step 1 built (visible headings, "What this draft posts" overview, parser accepting both forms with
+  line-numbered errors). The `draft_comment` part of step 2 (D2) went in with it, so the draft's "Never posted"
+  line is true. 469 tests pass. Offline check on the real run `source-review-pr3-1`: its `code-review.json`
+  rendered in the new form parses to the same switches and general comment as its original old-form draft. Not yet
+  installed or live-run.
