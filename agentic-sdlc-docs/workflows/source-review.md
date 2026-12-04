@@ -186,7 +186,10 @@ installed profile as `agent-context/<name>.md`. `cao profile remove` only manage
 4. [Check that CAO matches the repository](../build-and-install.md#check-that-cao-matches-the-repository).
 
 Runs made with an older version stay readable but may not be publishable: a run without `review-draft.md` needs a
-new run. Runs from before the results moved to `agentic-sdlc-records/` keep everything in their
+new run. A draft whose blocks start with HTML markers (`<!-- general -->`, `<!-- finding id=… publish=… anchor=… reason=… -->`)
+instead of headings is still accepted; edit `publish`, `anchor` and `reason` there.
+
+Runs from before the results moved to `agentic-sdlc-records/` keep everything in their
 `.agentic-sdlc/runtime/source-review/<run-id>/` folder; give that folder to the publish tool and to Source
 remediation as before.
 
@@ -253,8 +256,10 @@ evidence behind them:
 agentic-sdlc-records/source-review/<repo>-pr<N>/<run-id>/    results (not ignored by Git)
 ├── code-review.json       canonical, routed feedback
 ├── comments.md            full local review with commit-specific source links and the rules table (audit copy, never published)
-├── review-draft.md        editable publication draft, ordered by what needs attention
-└── publication.json       GitHub review receipt, only after publishing
+├── review-draft.md        editable publication draft: each finding's heading says whether and where it is posted
+├── publication-preview.md what the PR author would see; rewritten by every check, only after a check
+├── publication.json       GitHub review receipt, only after publishing
+└── published.md           what was posted where, with links, only after publishing
 
 .agentic-sdlc/runtime/source-review/<run-id>/                working files (ignored by Git)
 ├── failure.json           only if orchestration failed
@@ -328,12 +333,12 @@ A person decides what reaches the pull request. The workflow never posts anythin
 flowchart TD
     RUN[["1. source_review runs<br/>(started by a person)"]] --> OUT{"2. Person checks<br/>the run outcome"}
     OUT -- "failed" --> FAIL[/"Read failure.json,<br/>start a new run"\]
-    OUT -- "completed" --> DRAFT[/"3. Open review-draft.md:<br/>Needs your decision"\]
+    OUT -- "completed" --> DRAFT[/"3. Open review-draft.md:<br/>What this draft posts"\]
     DRAFT --> DEC[/"4. Decide and edit each finding"\]
-    DEC --> PREV{"5. Preview: are the summary<br/>and the exact request right?"}
+    DEC --> PREV{"5. Check: is every finding<br/>posted where you want it?"}
     PREV -- "no" --> DEC
     PREV -- "yes" --> PUB[/"6. --publish"\]
-    PUB --> GH[/"7. Check the PR on GitHub<br/>and publication.json"\]
+    PUB --> GH[/"7. Check the PR on GitHub<br/>and published.md"\]
     GH --> NEXT[/"8. New commits on the PR:<br/>start a new run"\]
     classDef wf fill:#dbeafe,stroke:#1d4ed8,stroke-width:2px,color:#000000
     classDef py fill:#f3f4f6,stroke:#374151,color:#000000
@@ -353,41 +358,52 @@ flowchart TD
    the working folder `.agentic-sdlc/runtime/source-review/<run-id>/` contains `failure.json`, the run failed: read the
    error, keep the folder, and start a new run with a new ID
    (see [When a run stops early](#when-a-run-stops-early)).
-3. **Open `review-draft.md`.** It starts with:
-   - **Needs your decision:** the `HUMAN_REQUIRED` findings;
-   - **Placed in the general comment:** findings that cannot go beside the code, with the reason;
-   - the coverage status and the number of coverage gaps.
+3. **Open `review-draft.md`.** It starts with **What this draft posts**:
+   - how many findings are set to be posted (all of them, until you change a heading);
+   - a table of every finding with its severity, route and what the route asks of you;
+   - the findings set to the general comment because they cannot go beside the code, with the reason;
+   - what is always posted (the general comment, any suggestions in it, and the coverage gaps) and what is never
+     posted (`comments.md`, candidates rejected or merged on validation, and each finding's route and confidence).
 
-   Then comes the general comment, then one block per finding, most important first. `comments.md` has the same
-   findings with full evidence, if you want more detail.
+   Then comes the general comment, then one block per finding, most important first. Each finding's heading is its
+   switch, for example `## SR-4a25c4154b177682 · HIGH · Publish: yes · Where: app/payment_service/callback_controller.py:RIGHT:31-34`,
+   so it shows in a Markdown preview and in an editor's outline. `comments.md` has the same findings with full
+   evidence and routing; it is an audit copy and is never posted.
 4. **Decide each finding and edit the draft** (the format is under [The draft](#the-draft)):
 
    | Finding | What to decide |
    |---|---|
-   | `HUMAN_REQUIRED` | Whether the finding is right and how to word it. It touches a protected area (security, data, public contracts, …), is high impact, or needs a judgment. Keep it, reword it, or set `publish="no"` with a `reason` if it is wrong. |
+   | `HUMAN_REQUIRED` | Whether the finding is right and how to word it. It touches a protected area (security, data, public contracts, …), is high impact, or needs a judgment. Keep it, reword it, or set `Publish: no` with a ` · Reason: …` if it is wrong. |
    | `AUTO_FIX` | The same decision. The label only means the fix looks local, clear and checkable. Nothing fixes it automatically; the PR author does. |
-   | Placed in the general comment | Whether it can go beside the code after all: point `anchor` at changed lines of the same problem, for example the deleted line itself. |
+   | Set to the general comment | Whether it can go beside the code after all: point `Where:` at changed lines of the same problem, for example the deleted line itself. |
    | `SUGGESTION` | Whether to publish it. It comes from a `NICE-TO-HAVE` project rule; suggestions outside the changed lines are listed in the general comment. |
-| Coverage gaps | Whether a gap matters for this PR. They are listed in the general comment; add your own remarks there. |
+   | Coverage gaps | Whether a gap matters for this PR. They are always added after the general comment; add your own remarks there. |
 
-5. **Preview.** Run the command without `--publish`. It reads the PR from GitHub, posts nothing, and prints a summary
-   followed by the exact request:
+5. **Check.** Run the command without `--publish`. It reads the PR from GitHub, posts nothing, says where each
+   finding goes, and writes `publication-preview.md` in the results folder:
 
    ```text
-   Beside the code: 2; general comment: 1; held: 0; omitted: 1; draft edited: yes; PR moved since review: no
-     SR-4a25c4154b177682: INLINE {"path": "app/payment_service/callback_controller.py", "side": "RIGHT", "line_start": 31, "line_end": 34}
-     SR-8b13c2d84bef47ad: GENERAL {"reason": "lines 5-6 are not within one changed section of the current diff"}
-     SR-2099424d7bc27b2e: OMITTED {"reason": "false positive"}
+   Beside the code: 2; general comment: 1; held: 0; not posted by you: 1; draft edited: yes; PR moved since review: no
+     SR-4a25c4154b177682 HIGH "Missing or empty signature skips webhook HMAC verification": posted beside the code at app/payment_service/callback_controller.py:RIGHT:31-34
+     SR-8b13c2d84bef47ad MEDIUM "Refund amount is not checked against the payment": posted in the general comment (lines 5-6 are not within one changed section of the current diff)
+     SR-2099424d7bc27b2e LOW "Retry counter is never reset": NOT posted: Publish: no (false positive)
+
+   What the PR author would see: agentic-sdlc-records/source-review/<repo>-pr<N>/<run-id>/publication-preview.md
+   Nothing was posted. Run again with --publish to post it.
    ```
 
-   `INLINE` goes beside the code, `GENERAL` goes in the general comment, `HELD` is not published because the code
-   changed (see [When the PR moves](#when-the-pr-moves)), and `OMITTED` is what you set to `publish="no"`. If something
-   is not where you want it, edit the draft and preview again. Draft mistakes are reported, with the line number
-   where there is one.
+   A finding is posted beside the code, posted in the general comment (with the reason), held because the code
+   changed (see [When the PR moves](#when-the-pr-moves)), or not posted because you set `Publish: no`.
+   `publication-preview.md` quotes exactly what `--publish` would send: the general comment with the coverage gaps,
+   then each comment under its file and lines, then what is not posted. If something is not where you want it,
+   edit the draft and check again. Draft mistakes are reported, with the line number where there is one. `--json`
+   also prints the exact request. If the run is already on GitHub, the output starts with `Already published: <link>`
+   and whether the draft was edited since.
 6. **Publish** with `--publish`. It creates one `COMMENT` review containing the general comment and every comment
    beside the code. It never approves the PR or requests changes, so it does not block the PR.
-7. **Check the result** on the PR's *Files changed* tab. The command prints the receipt, which is also saved as
-   `publication.json` (see [Publishing to GitHub](#publishing-to-github)).
+7. **Check the result** on the PR's *Files changed* tab. The command prints what was posted where, with links,
+   which is also saved as `published.md`; the full receipt is `publication.json` (see
+   [Publishing to GitHub](#publishing-to-github)).
 8. **Afterwards.** A posted review is never edited or deleted by the tool. Each run publishes once: running
    `--publish` again for the same run reuses its review, and draft edits made after posting are reported as not
    published. When the author pushes fixes or you want to publish a revised review, start a **new run**; it posts
@@ -400,8 +416,9 @@ flowchart TD
 | The PR moved after the review | Preview says `PR moved since review: yes`; some findings `HELD` | Publish what is still current, or start a new run first. See [When the PR moves](#when-the-pr-moves). |
 | The PR moved during the review | `code-review.json` has `status: STALE` | You can still publish; the same per-finding check applies. Start a new run if many findings are held. |
 | A finding was held as `CONTEXT_CHANGED` | Its lines are unchanged but a related file changed | Look at the change. If it does not affect the finding, publish with `--include-context-changed`. |
-| The draft is rejected | `review-draft.md: line N: …` | Fix that line. Markers must stay intact; do not delete a finding's block, set `publish="no"`. |
-| You edited the draft after publishing | `review-draft.md changed after the review was posted; those edits are NOT on GitHub` | Start a new run to publish a revised review, or comment on GitHub yourself. |
+| The draft is rejected | `review-draft.md: line N: …` | Fix that line. Keep the headings' format and the `<!-- end … -->` lines; do not delete a finding's block, set `Publish: no`. |
+| The run is already on GitHub | The check starts with `Already published: <link>. Draft edited since: …` | Publishing again posts nothing. Start a new run to publish a revised review. |
+| You edited the draft after publishing | `review-draft.md changed after the review was posted; those edits are NOT on GitHub`, also in `published.md` | Start a new run to publish a revised review, or comment on GitHub yourself. |
 | GitHub rejected the review | `Not published: GitHub rejected the review, so nothing was posted …` | Read GitHub's reason, fix it (often an anchor), and rerun; nothing was half-posted. |
 | No access to the PR | `Not published: GitHub request failed …; check gh auth status …` | Log in with `gh auth login`. Publishing needs pull-request write permission. |
 | The PR is closed | `Not published: PR is closed` | Nothing can be published. |
@@ -416,36 +433,42 @@ Python places each finding before anything is written. A finding goes **beside t
 GitHub's `RIGHT`, the base (deleted lines) is `LEFT`. GitHub accepts comments only there. Every other finding goes in the
 **general comment**, with a link to its lines at the reviewed commit and the reason.
 
-Only the marked blocks of `review-draft.md` are read; everything else is guidance for you:
+Only the general comment and the finding blocks of `review-draft.md` are read; the overview at the top is guidance
+for you. Each block starts with a visible heading and ends with an `<!-- end … -->` line:
 
 ```markdown
-<!-- general -->
+## General comment · posted as the review's main text
+
 Summary, editable. Add your own remarks here.
 <!-- end general -->
 
-<!-- finding id="SR-4a25c4154b177682" publish="yes" anchor="app/payment_service/callback_controller.py:RIGHT:31-34" reason="" -->
+## SR-4a25c4154b177682 · HIGH · Publish: yes · Where: app/payment_service/callback_controller.py:RIGHT:31-34
+
 **Missing or empty signature skips webhook HMAC verification** (HIGH)
 
-Editable text addressed to the PR author. Internal routing details sit in a collapsed block.
+Editable text addressed to the PR author, ending with a collapsed "Details" block.
 <!-- end finding -->
 ```
 
-In the draft you can:
-- edit any text between the markers;
-- set `publish="no"`, with an optional `reason`, to leave a finding out;
-- change `anchor` to other lines inside the diff, as `path:RIGHT|LEFT:start-end` (for example the deleted line
+A finding's heading is `## <id> · <severity> · Publish: yes|no · Where: <place>`, optionally followed by
+` · Reason: …` when `Publish: no`. In the draft you can:
+- edit any text under the headings;
+- set `Publish: no`, optionally with ` · Reason: why`, to leave a finding out;
+- change `Where:` to other lines inside the diff, as `path:RIGHT|LEFT:start-end` (for example the deleted line
   itself, `path:LEFT:37-37`);
-- send a finding to the general comment with `anchor="general"`.
+- send a finding to the general comment with `Where: general`.
 
-You cannot add findings, and you should not delete a block: the tool refuses both. `code-review.json` and
-`comments.md` are never changed; the draft's hash shows whether it was edited.
+You cannot add findings, change a severity, or delete a block: the tool refuses all three. Everything under a
+finding's heading is posted, including the collapsed "Details" block (the finding ID, category, failure scenario,
+evidence and consequence). The route, routing reasons and confidence are not in the draft; they stay in
+`comments.md` and `code-review.json`, which are never changed. The draft's hash shows whether it was edited.
 
 ### Publishing to GitHub
 
 ```bash
 RUN_DIR=agentic-sdlc-records/source-review/repo-pr42/source-review-pr42-1
 
-# Check the draft and print the exact request; reads GitHub, writes nothing.
+# Check the draft: where each finding goes, and publication-preview.md. Reads GitHub, posts nothing.
 python3 .agentic-sdlc/scripts/publish_source_review.py "$RUN_DIR"
 
 # Post it.
@@ -462,7 +485,7 @@ flowchart LR
     PR -- yes --> CUR["Per finding: are its lines<br/>unchanged at the new head?"]
     CUR --> LOC
     LOC --> REVW{{"GitHub: one atomic COMMENT review,<br/>general comment + comments beside the code"}}
-    REVW --> REC[("publication.json receipt")]
+    REVW --> REC[("publication.json receipt<br/>and published.md")]
     classDef wf fill:#dbeafe,stroke:#1d4ed8,stroke-width:2px,color:#000000
     classDef py fill:#f3f4f6,stroke:#374151,color:#000000
     classDef agent fill:#ede9fe,stroke:#6d28d9,color:#000000
@@ -494,6 +517,8 @@ Guarantees:
   after posting. A rerun keeps the original record and sets `unpublished_draft_edits` when the draft changed after
   posting. If the review was posted without a receipt in this results folder, `request` is `null` and only the
   read-back comments are recorded.
+- `published.md` says the same for a person: the review's link and commit, and per finding where it went, with a
+  link to its comment. It notes draft edits made after posting, which are not on GitHub.
 
 Publishing needs pull-request write permission for the `gh` account, and the review is posted as that account. If
 branch protection requires **conversation resolution before merging**, each comment beside the code must be resolved

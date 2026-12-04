@@ -1,9 +1,11 @@
 """Source review contracts, routing, isolation and orchestration regression tests."""
 import copy
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -128,10 +130,14 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(report['coverage_status'], 'COMPLETE')
         self.assertEqual(len(report['queues']['AUTO_FIX']), 1)
         report['status'] = 'REVIEWED'
+        for finding in report['findings']:
+            finding['placement'] = mod.place_finding(finding, {})
         comments = mod.render_comments(report)
         self.assertIn('AUTO_FIX', comments)
         self.assertIn('/blob/' + 'b'*40, comments)
         self.assertIn('Suggested verification:', comments)
+        self.assertIn('**Audit copy, never posted to GitHub.**', comments.split('Reviewed HEAD')[0])
+        self.assertRegex(comments, r'_Draft default: posted (beside the code at \S+:(RIGHT|LEFT):\d+-\d+|in the general comment \(.+\))\._')
 
     def test_correctness_and_security_run_at_the_same_time_and_merge_in_fixed_order(self):
         both_running = threading.Barrier(2, timeout=10)
@@ -245,6 +251,15 @@ class ReviewTests(unittest.TestCase):
         self.assertIs(mod.adjudication_contract(merged, [], self.work, self.snapshot, self.mapping, reported), merged)
 
 
+def legacy_draft(draft):
+    """The same draft written with the HTML markers used before the visible headings."""
+    def marker(match):
+        reason = match[5] or ''
+        return f'<!-- finding id="{match[1]}" publish="{match[3]}" anchor="{match[4]}" reason="{reason}" -->'
+    lines = [publisher.FINDING_HEADING.sub(marker, line) for line in draft.split('\n')]
+    return '\n'.join(lines).replace(mod.DRAFT_GENERAL_HEADING, '<!-- general -->')
+
+
 def git_in(repo, *args):
     return subprocess.run(['git', '-C', str(repo), *args], check=True, capture_output=True, text=True).stdout.strip()
 
@@ -314,8 +329,16 @@ class PublicationTests(unittest.TestCase):
         high = self.findings[1]
         self.assertEqual(high['route'], 'HUMAN_REQUIRED')
         self.assertLess(self.draft.index(high['stable_id']), self.draft.index(self.findings[0]['stable_id']))
-        self.assertIn('## Needs your decision (1)', self.draft)
-        self.assertIn('## Placed in the general comment, not beside the code (1)', self.draft)
+        self.assertIn('All 3 finding(s) are set to be posted.', self.draft)
+        # Every finding is in the overview, AUTO_FIX too: the route is about fixing, not publishing.
+        for finding in self.findings:
+            self.assertIn(f"| `{finding['stable_id']}` {finding['title']} (code.py:{finding['line_start']}) | "
+                          f"{finding['severity']} | {finding['route']} | {mod.ROUTE_ASKS[finding['route']]} |", self.draft)
+        self.assertIn(f"- `{self.findings[2]['stable_id']}`: Lines 20-21", self.draft)
+        self.assertIn(f"## {high['stable_id']} · HIGH · Publish: yes · Where: code.py:RIGHT:12-12", self.draft)
+        self.assertIn(f"## {self.findings[2]['stable_id']} · MEDIUM · Publish: yes · Where: general", self.draft)
+        self.assertNotIn('<!-- finding', self.draft)
+        self.assertNotIn('<!-- general -->', self.draft)
         parsed = publisher.parse_draft(self.draft, self.report)
         self.assertIn('Three defects.', parsed['general'])
         by_id = {f['id']: f for f in parsed['findings']}
@@ -335,15 +358,20 @@ class PublicationTests(unittest.TestCase):
         self.assertTrue(request['body'].endswith(publisher.marker(self.report)))
         self.assertIn('review-run-1', publisher.marker(self.report))
         self.assertFalse(plan['draft_edited'])
-        for text in ('AUTO_FIX', 'HUMAN_REQUIRED'):
-            self.assertNotIn(text, request['comments'][0]['body'].split('<details>')[0])
+        # Everything in a posted comment is meant for the author: no route, routing reasons or confidence.
+        for comment in request['comments']:
+            for text in ('AUTO_FIX', 'HUMAN_REQUIRED', 'Route', 'confidence', '0.95'):
+                self.assertNotIn(text, comment['body'])
+            self.assertIn('<summary>Details</summary>', comment['body'])
+            self.assertRegex(comment['body'], r'<!-- cao-source-finding:[0-9a-f]{64} -->$')
 
     def test_reviewer_edits_are_published_and_recorded(self):
         low, high, medium = (f['stable_id'] for f in self.findings)
         draft = self.draft.replace('Explanation 1', 'Reworded by the reviewer')
-        draft = draft.replace(f'id="{low}" publish="yes"', f'id="{low}" publish="no"').replace(
-            f'id="{low}" publish="no" anchor="code.py:RIGHT:2-3" reason=""', f'id="{low}" publish="no" anchor="code.py:RIGHT:2-3" reason="false positive"')
-        draft = draft.replace(f'id="{high}" publish="yes" anchor="code.py:RIGHT:12-12"', f'id="{high}" publish="yes" anchor="code.py:RIGHT:13-14"')
+        draft = draft.replace(f'{low} · LOW · Publish: yes · Where: code.py:RIGHT:2-3',
+                              f'{low} · LOW · Publish: no · Where: code.py:RIGHT:2-3 · Reason: false positive')
+        draft = draft.replace(f'{high} · HIGH · Publish: yes · Where: code.py:RIGHT:12-12',
+                              f'{high} · HIGH · Publish: yes · Where: code.py:RIGHT:13-14')
         draft = draft.replace('Three defects.', 'Three defects. Reviewer note: please add tests.')
         plan = self.plan(draft)
         self.assertTrue(plan['draft_edited'])
@@ -356,7 +384,7 @@ class PublicationTests(unittest.TestCase):
 
     def test_anchor_outside_current_diff_moves_to_general_not_failure(self):
         high = self.findings[1]['stable_id']
-        draft = self.draft.replace(f'anchor="code.py:RIGHT:12-12"', 'anchor="code.py:RIGHT:5-6"')
+        draft = self.draft.replace('Where: code.py:RIGHT:12-12', 'Where: code.py:RIGHT:5-6')
         plan = self.plan(draft)
         self.assertEqual(len(plan['request']['comments']), 1)
         self.assertIn({'id': high, 'outcome': 'GENERAL', 'reason': 'lines 5-6 are not within one changed section of the current diff'}, plan['decisions'])
@@ -365,20 +393,49 @@ class PublicationTests(unittest.TestCase):
 
     def test_draft_errors_are_line_numbered(self):
         high = self.findings[1]['stable_id']
+        heading = f'## {high} · HIGH · Publish: yes · Where: code.py:RIGHT:12-12'
+        start = self.draft.index(heading)
+        end = self.draft.index('<!-- end finding -->', start) + len('<!-- end finding -->')
         broken = {
-            'header': self.draft.replace('head="' + 'b' * 40, 'head="' + 'c' * 40),
-            'unknown id': self.draft.replace(f'id="{high}"', 'id="SR-0000000000000000"'),
-            'removed block': self.draft[:self.draft.index(f'<!-- finding id="{high}"')] + self.draft[self.draft.index('<!-- end finding -->', self.draft.index(high)) + 21:],
-            'bad publish': self.draft.replace(f'id="{high}" publish="yes"', f'id="{high}" publish="maybe"'),
-            'bad anchor': self.draft.replace('anchor="code.py:RIGHT:12-12"', 'anchor="code.py:12"'),
-            'unclosed': self.draft.rstrip().removesuffix('<!-- end finding -->'),
-            'empty body': self.draft.replace(mod.draft_comment(self.findings[1]), ''),
-            'extra attribute': self.draft.replace(f'id="{high}"', f'id="{high}" route="AUTO_FIX"'),
-            'no general': self.draft.replace('<!-- general -->', '').replace('<!-- end general -->', ''),
+            'header': (self.draft.replace('head="' + 'b' * 40, 'head="' + 'c' * 40), 'line 1'),
+            'unknown id': (self.draft.replace(heading, heading.replace(high, 'SR-0000000000000000')), 'unknown finding'),
+            'removed block': (self.draft[:start] + self.draft[end:], 'set `Publish: no` in its heading instead'),
+            'bad publish': (self.draft.replace(heading, heading.replace('Publish: yes', 'Publish: maybe')), 'a finding heading must be'),
+            'bad place': (self.draft.replace(heading, heading.replace('code.py:RIGHT:12-12', 'code.py:12')), 'must be "general"'),
+            'reversed lines': (self.draft.replace(heading, heading.replace('12-12', '12-11')), 'must be "general"'),
+            'reason with yes': (self.draft.replace(heading, heading + ' · Reason: no'), 'only for `Publish: no`'),
+            'severity changed': (self.draft.replace(heading, heading.replace('· HIGH ·', '· LOW ·')), 'cannot be changed'),
+            'repeated': (self.draft + '\n' + self.draft[start:end] + '\n', 'appears twice'),
+            'unclosed': (self.draft.rstrip().removesuffix('<!-- end finding -->'), 'not closed'),
+            'missing end': (self.draft[:end - len('<!-- end finding -->')] + self.draft[end:], 'block start inside an open finding block'),
+            'empty body': (self.draft.replace(mod.draft_comment(self.findings[1]), ''), 'published but empty'),
+            'no general': (self.draft.replace(mod.DRAFT_GENERAL_HEADING, '').replace('<!-- end general -->', ''), 'no general block'),
+            'mixed forms': (self.draft.replace(heading, f'<!-- finding id="{high}" publish="yes" anchor="code.py:RIGHT:12-12" reason="" -->'),
+                            'mixes headings and older HTML markers'),
         }
-        for name, text in broken.items():
-            with self.subTest(case=name), self.assertRaises(publisher.DraftError):
+        for name, (text, message) in broken.items():
+            with self.subTest(case=name), self.assertRaisesRegex(publisher.DraftError, re.escape(message)):
                 publisher.parse_draft(text, self.report)
+        legacy = legacy_draft(self.draft)
+        legacy_broken = {
+            'bad publish': legacy.replace(f'id="{high}" publish="yes"', f'id="{high}" publish="maybe"'),
+            'bad anchor': legacy.replace('anchor="code.py:RIGHT:12-12"', 'anchor="code.py:12"'),
+            'extra attribute': legacy.replace(f'id="{high}"', f'id="{high}" route="AUTO_FIX"'),
+            'removed block': legacy[:legacy.index(f'<!-- finding id="{high}"')] + legacy[legacy.index('<!-- end finding -->', legacy.index(f'<!-- finding id="{high}"')) + 21:],
+        }
+        for name, text in legacy_broken.items():
+            with self.subTest(legacy=name), self.assertRaises(publisher.DraftError):
+                publisher.parse_draft(text, self.report)
+
+    def test_drafts_with_the_older_html_markers_still_publish_the_same(self):
+        low = self.findings[0]['stable_id']
+        draft = self.draft.replace(f'{low} · LOW · Publish: yes · Where: code.py:RIGHT:2-3',
+                                   f'{low} · LOW · Publish: no · Where: code.py:RIGHT:2-3 · Reason: false positive')
+        current, legacy = self.plan(draft), self.plan(legacy_draft(draft))
+        self.assertIn(f'<!-- finding id="{low}" publish="no" anchor="code.py:RIGHT:2-3" reason="false positive" -->', legacy_draft(draft))
+        self.assertEqual(current['request'], legacy['request'])
+        self.assertEqual(current['decisions'], legacy['decisions'])
+        self.assertEqual(legacy['omitted'], [{'id': low, 'reason': 'false positive'}])
 
     def test_closed_pr_tampered_audit_and_missing_draft_are_refused(self):
         with self.assertRaisesRegex(ValueError, 'closed'):
@@ -438,6 +495,56 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual((receipt['review']['id'], receipt['comments'][0]['html_url'][-4:]), (21, 'r301'))
         self.assertFalse((self.root / 'publication.lock').exists())
 
+    def test_published_md_says_what_went_where_with_links(self):
+        low, high, medium = (f['stable_id'] for f in self.findings)
+        (self.root / 'review-draft.md').write_text(self.draft.replace(
+            f'{low} · LOW · Publish: yes · Where: code.py:RIGHT:2-3',
+            f'{low} · LOW · Publish: no · Where: code.py:RIGHT:2-3 · Reason: false positive'))
+        fake = self.fake_github([], [])
+        def github(endpoint, payload=None, paginate=False):
+            result = fake(endpoint, payload=payload, paginate=paginate)
+            if payload is not None:
+                result['html_url'] = 'https://github.com/owner/repo/pull/7#pullrequestreview-21'
+            if endpoint.endswith('/pulls/7/comments?per_page=100'):
+                result[0][1]['body'] = 'Explanation\n\n' + publisher.finding_comment_marker(self.report, high)
+            return result
+        with patch.object(publisher, 'gh', side_effect=github):
+            publisher.publish(self.root)
+        text = (self.root / publisher.PUBLISHED).read_text()
+        self.assertIn('One `COMMENT` review: https://github.com/owner/repo/pull/7#pullrequestreview-21, at commit `bbbbbbbbbbbb`', text)
+        self.assertIn(f'| `{high}` | HIGH | Defect 1 | posted beside the code at code.py:RIGHT:12-12 | '
+                      '[comment](https://github.com/owner/repo/pull/7#discussion_r301) |', text)
+        self.assertIn(f"| `{medium}` | MEDIUM | Defect 2 | posted in the general comment (Lines 20-21", text)
+        self.assertIn("| in the review's main text |", text)
+        self.assertIn(f'| `{low}` | LOW | Defect 0 | NOT posted: Publish: no (false positive) | — |', text)
+        self.assertNotIn('NOT on GitHub', text)
+        self.assertIn('Draft edited since: no.', publisher.already_published(self.root))
+        (self.root / 'review-draft.md').write_text(self.draft.replace('Explanation 1', 'Too late'))
+        self.assertIn('Draft edited since: yes (NOT on GitHub).', publisher.already_published(self.root))
+        with patch.object(publisher, 'gh', side_effect=github):
+            publisher.publish(self.root)
+        self.assertIn('Those edits are NOT on GitHub.', (self.root / publisher.PUBLISHED).read_text())
+
+    def test_publish_command_prints_published_md_and_json_only_on_request(self):
+        for argv, has_json in (([], False), (['--json'], True)):
+            out = io.StringIO()
+            with self.subTest(argv=argv), patch.object(sys, 'argv', ['publish', str(self.root), '--publish', *argv]), \
+                    patch.object(sys, 'stdout', out), patch.object(publisher, 'gh', side_effect=self.fake_github([], [])):
+                publisher.main()
+                self.assertTrue(out.getvalue().startswith('# Published: owner/repo#7'))
+                self.assertIn(f'Saved as {self.root / publisher.PUBLISHED}', out.getvalue())
+                self.assertEqual('"reused_existing"' in out.getvalue(), has_json)
+
+    def test_check_command_says_first_when_the_run_is_already_published(self):
+        self.assertIsNone(publisher.already_published(self.root))
+        (self.root / 'publication.json').write_text(json.dumps({'review': {'id': 21, 'html_url': 'https://x/r21'}}))
+        out = io.StringIO()
+        with patch.object(sys, 'argv', ['publish', str(self.root)]), patch.object(sys, 'stdout', out), \
+                patch.object(publisher, 'prepare', side_effect=ValueError('PR is closed; nothing can be published')):
+            with self.assertRaises(SystemExit):
+                publisher.main()
+        self.assertTrue(out.getvalue().startswith('Already published: https://x/r21. Draft edited since: unknown.'))
+
     def test_receipt_maps_finding_by_appended_marker_not_editable_prose(self):
         fake = self.fake_github([], [])
         low, high = self.findings[0]['stable_id'], self.findings[1]['stable_id']
@@ -494,6 +601,51 @@ class PublicationTests(unittest.TestCase):
                         publisher.main()
                 self.assertIn(expected, str(raised.exception.code))
 
+    def test_check_summary_and_preview_show_where_each_finding_goes(self):
+        low, high, medium = (f['stable_id'] for f in self.findings)
+        # high stays beside the code, low is left out, medium was already placed in the general comment.
+        draft = self.draft.replace(f'{low} · LOW · Publish: yes · Where: code.py:RIGHT:2-3',
+                                   f'{low} · LOW · Publish: no · Where: code.py:RIGHT:2-3 · Reason: false positive')
+        plan = self.plan(draft)
+        text = publisher.summary(plan, self.report)
+        self.assertIn('Beside the code: 1; general comment: 1; held: 0; not posted by you: 1; draft edited: yes', text)
+        self.assertIn(f'{high} HIGH "Defect 1": posted beside the code at code.py:RIGHT:12-12', text)
+        self.assertIn(f'{medium} MEDIUM "Defect 2": posted in the general comment (Lines 20-21', text)
+        self.assertIn(f'{low} LOW "Defect 0": NOT posted: Publish: no (false positive)', text)
+        preview = publisher.render_preview(plan, self.report)
+        self.assertTrue(preview.startswith('# Preview: what `--publish` would post to owner/repo#7'))
+        self.assertIn(f'## Beside code.py, RIGHT lines 12-12: `{high}` HIGH', preview)
+        self.assertIn(f'- `{low}` Defect 0: Publish: no (false positive)', preview)
+        # The preview quotes exactly what the request sends, so it cannot drift from what is posted.
+        quoted = '\n'.join(line.removeprefix('> ').removeprefix('>') for line in preview.splitlines())
+        self.assertIn(plan['request']['body'], quoted)
+        self.assertIn(plan['request']['comments'][0]['body'], quoted)
+        self.assertNotIn('Explanation 0', preview)
+        self.assertIn('_Lines 20-21 are not within one changed section of the diff._', plan['request']['body'])
+        self.assertNotIn('by the reviewer', plan['request']['body'])
+        chosen = self.plan(self.draft.replace(f'{high} · HIGH · Publish: yes · Where: code.py:RIGHT:12-12',
+                                              f'{high} · HIGH · Publish: yes · Where: general'))
+        self.assertIn(f'{high} HIGH "Defect 1": posted in the general comment (your choice in the draft)',
+                      publisher.summary(chosen, self.report))
+        self.assertIn('- Every finding is posted.', publisher.render_preview(chosen, self.report))
+        self.assertIn('_Placed in the general comment by the reviewer._', chosen['request']['body'])
+        for status, words in (('CHANGED', 'the commented lines changed'), ('GONE', 'no longer exists'),
+                              ('CONTEXT_CHANGED', '--include-context-changed')):
+            with self.subTest(status=status):
+                self.assertIn(words, publisher.outcome_text({'id': high, 'outcome': 'HELD', 'status': status}))
+
+    def test_check_command_writes_the_preview_and_prints_json_only_on_request(self):
+        plan = self.plan()
+        for argv, has_json in (([], False), (['--json'], True)):
+            out = io.StringIO()
+            with self.subTest(argv=argv), patch.object(sys, 'argv', ['publish', str(self.root), *argv]), \
+                    patch.object(publisher, 'prepare', return_value=(self.report, plan, 'repos/owner/repo/pulls/7')), \
+                    patch.object(sys, 'stdout', out):
+                publisher.main()
+                self.assertIn('Nothing was posted.', out.getvalue())
+                self.assertEqual('"commit_id"' in out.getvalue(), has_json)
+                self.assertEqual((self.root / publisher.PREVIEW).read_text(), publisher.render_preview(plan, self.report))
+
     def split_run(self):
         """Lay the run out as the workflow does: results in records, working files in runtime."""
         repo = self.root / 'host'
@@ -541,6 +693,7 @@ class PublicationTests(unittest.TestCase):
         self.assertIn('read back from GitHub', receipt['note'])
         self.assertEqual([c['id'] for c in receipt['comments']], [301])
         self.assertFalse(any(p is not None for _, p in calls))
+        self.assertIn('where each finding\nwent is unknown', (self.root / publisher.PUBLISHED).read_text())
 
 
 class CurrencyTests(unittest.TestCase):
@@ -957,7 +1110,7 @@ class StandardsTests(unittest.TestCase):
         self.assertIn('Rule: A-1 (project, MANDATORY)', comments)
         self.assertIn('## Suggestions outside the changed lines', comments)
         draft = mod.render_draft(report)
-        general = draft.split('<!-- general -->')[1].split('<!-- end general -->')[0]
+        general = draft.split(mod.DRAFT_GENERAL_HEADING)[1].split('<!-- end general -->')[0]
         self.assertIn('code.py:1-1 (A-1): Rename it.', general)
 
     def test_rules_table_shows_every_rule_after_validation(self):
@@ -997,6 +1150,8 @@ class StandardsTests(unittest.TestCase):
         # The raw reviewer verdict stays in the record; the table shows the outcome after validation.
         self.assertEqual(report['standards']['verdicts']['B-1'], 'VIOLATED')
         report['status'] = 'REVIEWED'
+        for finding in report['findings']:
+            finding['placement'] = mod.place_finding(finding, mod.diff_hunks((self.work / 'diff.patch').read_text()))
         comments = mod.render_comments(report)
         table = comments.split('## Rules checked')[1].split('## Coverage gaps')[0]
         self.assertIn('may be dropped or reworded in the published', table)

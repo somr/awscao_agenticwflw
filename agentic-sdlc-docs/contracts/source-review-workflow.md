@@ -29,11 +29,15 @@ limitations separately, merging only gaps that describe the same limitation.
 ## Outputs and states
 
 `code-review.json`, `comments.md`, `review-draft.md` and, after publication, `publication.json`
-are the run's results, written once to `agentic-sdlc-records/source-review/<repo>-pr<N>/<run-id>/`;
+and `published.md` are the run's results, written once to `agentic-sdlc-records/source-review/<repo>-pr<N>/<run-id>/`;
+the check command also writes `publication-preview.md` there, a view it rewrites on every check;
 candidate decisions and step evidence stay in the Git-ignored runtime folder of the same run ID.
 Python places each finding beside the code only when its range lies within one changed
 section of the diff on its side; otherwise it goes in the general comment. The draft is
-the only human-editable artifact; the audit artifacts are never modified. Publication
+the only human-editable artifact: each finding's visible heading says whether it is posted
+(`Publish: yes|no`) and where (`Where:`), and every finding is posted unless set to `no`.
+The audit artifacts are never modified and never posted; a finding's route and confidence
+are not posted. Publication
 creates one `COMMENT` review per run and never approves or requests changes. After the
 PR moves, including a `STALE` run, a finding is placed only if its lines are textually
 unchanged at the new head; a closed PR cannot be published.

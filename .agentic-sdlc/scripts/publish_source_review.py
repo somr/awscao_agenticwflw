@@ -2,10 +2,13 @@
 """Publish a reviewed, human-edited source-review draft as one COMMENT review.
 
 Without --publish nothing is written to GitHub: the draft is parsed, every comment
-location is checked against the pull request's current diff, and the exact request
-is printed. With --publish, one review is created atomically with event COMMENT:
-the general comment plus one comment beside the code per placed finding. The tool
-never approves, requests changes, dismisses, edits, deletes or resolves anything.
+location is checked against the pull request's current diff, a summary says where
+each finding goes, and publication-preview.md in the results folder shows what the
+PR author would see (--json also prints the exact request). With --publish, one
+review is created atomically with event COMMENT: the general comment plus one
+comment beside the code per placed finding. The receipt is publication.json, and
+published.md says what went where, with links. The tool never approves, requests
+changes, dismisses, edits, deletes or resolves anything.
 
 If the PR moved since the review, each finding is checked against the new head in
 the run's private object store: only findings whose commented lines are unchanged
@@ -31,6 +34,11 @@ DRAFT_HEADER = re.compile(r'^<!-- cao-source-review-draft base="([0-9a-f]{40})" 
 FINDING_MARKER = re.compile(r"^<!-- finding (.*) -->$")
 ATTRIBUTE = re.compile(r'(\w+)="([^"]*)"')
 ANCHOR = re.compile(r"^(.+):(RIGHT|LEFT):([1-9][0-9]*)-([1-9][0-9]*)$")
+# The current draft's visible controls (sdlc_workflows.source_review.render_draft). Drafts written
+# before them use the HTML markers above; both stay accepted, never mixed in one draft.
+GENERAL_HEADING = "## General comment · posted as the review's main text"
+FINDING_HEADING = re.compile(r"^## (\S+) · (HIGH|MEDIUM|LOW) · Publish: (yes|no) · Where: (.+?)(?: · Reason: (.*))?$")
+HEADING_FORMAT = "`## <id> · <severity> · Publish: yes|no · Where: <path:RIGHT|LEFT:start-end or general>`"
 # The complete set of GitHub calls this tool may make; tests pin it.
 ALLOWED_CALLS = {("GET", "pulls"), ("GET", "files"), ("GET", "reviews"), ("GET", "comments"), ("POST", "reviews")}
 
@@ -93,35 +101,60 @@ def parse_draft(text: str, report: dict) -> dict:
     header = DRAFT_HEADER.match(lines[0]) if lines else None
     if not header or (header[1], header[2]) != (snapshot["base_sha"], snapshot["head_sha"]):
         raise DraftError("line 1: draft header is missing or belongs to another review")
-    known = {f["stable_id"] for f in report["findings"]}
-    general, findings, block, body = None, [], None, []
+    by_id = {f["stable_id"]: f for f in report["findings"]}
+    general, findings, block, body, forms = None, [], None, [], set()
+
+    def opening(number: int, stripped: str) -> dict | None:
+        """The block a line opens, in either form, or None; a malformed opening line is an error."""
+        if stripped in {"<!-- general -->", GENERAL_HEADING}:
+            forms.add("markers" if stripped.startswith("<!--") else "headings")
+            return {"kind": "general", "line": number}
+        if (match := FINDING_MARKER.match(stripped)):
+            attributes = dict(ATTRIBUTE.findall(match[1]))
+            if ATTRIBUTE.sub("", match[1]).strip() or set(attributes) != {"id", "publish", "anchor", "reason"}:
+                raise DraftError(f'line {number}: finding marker needs exactly id, publish, anchor and reason as key="value"')
+            if attributes["publish"] not in {"yes", "no"}:
+                raise DraftError(f'line {number}: publish must be "yes" or "no"')
+            forms.add("markers")
+            finding_id, publish, where, reason = (attributes["id"], attributes["publish"], attributes["anchor"],
+                                                  attributes["reason"])
+        elif stripped.startswith("## ") and " · Publish:" in stripped:
+            match = FINDING_HEADING.match(stripped)
+            if not match:
+                raise DraftError(f"line {number}: a finding heading must be {HEADING_FORMAT}, "
+                                 "optionally followed by ` · Reason: …`")
+            forms.add("headings")
+            finding_id, severity, publish, where, reason = match[1], match[2], match[3], match[4].strip(), match[5]
+            if finding_id in by_id and severity != by_id[finding_id]["severity"]:
+                raise DraftError(f"line {number}: severity of {finding_id} is {by_id[finding_id]['severity']}; "
+                                 "it cannot be changed in the draft")
+            if reason is not None and publish == "yes":
+                raise DraftError(f"line {number}: ` · Reason: …` is only for `Publish: no`")
+            reason = (reason or "").strip()
+        else:
+            return None
+        if finding_id not in by_id:
+            raise DraftError(f"line {number}: unknown finding {finding_id}; adding findings is not supported")
+        if any(f["id"] == finding_id for f in findings):
+            raise DraftError(f"line {number}: finding {finding_id} appears twice")
+        anchor = None
+        if where != "general":
+            parsed = ANCHOR.match(where)
+            if not parsed or int(parsed[3]) > int(parsed[4]):
+                raise DraftError(f'line {number}: the place must be "general" or path:RIGHT|LEFT:start-end')
+            anchor = {"path": parsed[1], "side": parsed[2], "line_start": int(parsed[3]), "line_end": int(parsed[4])}
+        return {"kind": "finding", "line": number, "id": finding_id, "publish": publish == "yes", "anchor": anchor,
+                "reason": reason}
+
     for number, line in enumerate(lines[1:], start=2):
         stripped = line.strip()
         if block is None:
-            if stripped == "<!-- general -->":
-                if general is not None:
+            if (opened := opening(number, stripped)) is not None:
+                if opened["kind"] == "general" and general is not None:
                     raise DraftError(f"line {number}: second general block")
-                block, body = {"kind": "general", "line": number}, []
-            elif (match := FINDING_MARKER.match(stripped)):
-                attributes = dict(ATTRIBUTE.findall(match[1]))
-                if ATTRIBUTE.sub("", match[1]).strip() or set(attributes) != {"id", "publish", "anchor", "reason"}:
-                    raise DraftError(f'line {number}: finding marker needs exactly id, publish, anchor and reason as key="value"')
-                if attributes["id"] not in known:
-                    raise DraftError(f"line {number}: unknown finding {attributes['id']}; adding findings is not supported")
-                if any(f["id"] == attributes["id"] for f in findings):
-                    raise DraftError(f"line {number}: finding {attributes['id']} appears twice")
-                if attributes["publish"] not in {"yes", "no"}:
-                    raise DraftError(f'line {number}: publish must be "yes" or "no"')
-                anchor = None
-                if attributes["anchor"] != "general":
-                    parsed = ANCHOR.match(attributes["anchor"])
-                    if not parsed or int(parsed[3]) > int(parsed[4]):
-                        raise DraftError(f'line {number}: anchor must be "general" or path:RIGHT|LEFT:start-end')
-                    anchor = {"path": parsed[1], "side": parsed[2], "line_start": int(parsed[3]),
-                              "line_end": int(parsed[4])}
-                block, body = {"kind": "finding", "line": number, "id": attributes["id"],
-                               "publish": attributes["publish"] == "yes", "anchor": anchor,
-                               "reason": attributes["reason"]}, []
+                if len(forms) > 1:
+                    raise DraftError(f"line {number}: the draft mixes headings and older HTML markers; use one form")
+                block, body = opened, []
             elif stripped.startswith("<!-- end") or stripped.startswith("<!-- finding"):
                 raise DraftError(f"line {number}: marker outside a block or malformed")
         elif stripped in {"<!-- end general -->", "<!-- end finding -->"}:
@@ -135,17 +168,20 @@ def parse_draft(text: str, report: dict) -> dict:
                     raise DraftError(f"line {block['line']}: finding {block['id']} is published but empty")
                 findings.append({**block, "body": content})
             block = None
-        elif stripped.startswith("<!-- general") or FINDING_MARKER.match(stripped) or stripped.startswith("<!-- end"):
-            raise DraftError(f"line {number}: marker inside an open {block['kind']} block")
+        elif (stripped.startswith("<!-- general") or FINDING_MARKER.match(stripped) or stripped.startswith("<!-- end")
+              or stripped == GENERAL_HEADING or (stripped.startswith("## ") and " · Publish:" in stripped)):
+            raise DraftError(f"line {number}: block start inside an open {block['kind']} block "
+                             f"(the block from line {block['line']} needs its `<!-- end {block['kind']} -->`)")
         else:
             body.append(line)
     if block is not None:
         raise DraftError(f"line {block['line']}: {block['kind']} block is not closed")
     if general is None:
         raise DraftError("the draft has no general block")
-    missing = known - {f["id"] for f in findings}
+    missing = set(by_id) - {f["id"] for f in findings}
     if missing:
-        raise DraftError(f"finding blocks removed: {sorted(missing)}; set publish=\"no\" instead")
+        switch = "`Publish: no` in its heading" if "headings" in forms else 'publish="no"'
+        raise DraftError(f"finding blocks removed: {sorted(missing)}; set {switch} instead")
     return {"general": general, "findings": findings}
 
 
@@ -259,8 +295,14 @@ def plan_review(working: Path, report: dict, draft_text: str, metadata: dict, fi
             continue
         anchor = item["anchor"]
         if anchor is None:
-            general_items.append((item, finding, "Placed in the general comment by the reviewer"))
-            decisions.append({"id": item["id"], "outcome": "GENERAL", "reason": "reviewer choice"})
+            # The review itself places a finding here when it cannot go beside the code; keep its reason.
+            placement = finding.get("placement") or {}
+            if placement.get("mode") == "GENERAL":
+                general_items.append((item, finding, placement["reason"]))
+                decisions.append({"id": item["id"], "outcome": "GENERAL", "reason": placement["reason"]})
+            else:
+                general_items.append((item, finding, "Placed in the general comment by the reviewer"))
+                decisions.append({"id": item["id"], "outcome": "GENERAL", "reason": "reviewer choice"})
             continue
         note = ""
         if moved:
@@ -384,21 +426,123 @@ def publish(root: Path, *, include_context_changed: bool = False) -> dict:
                 receipt['finding_comments'][finding['stable_id']] = {
                     'id': matches[0]['id'], 'html_url': matches[0]['html_url'], 'review_id': review['id']}
         receipt_path.write_text(json.dumps(receipt, indent=2) + "\n")
+        (root / PUBLISHED).write_text(render_published(receipt, report))
         return receipt
     finally:
         lock.unlink()
 
 
-def summary(plan: dict) -> str:
+HELD_WHY = {"CHANGED": "the commented lines changed after the review",
+            "GONE": "the file no longer exists at the PR's head",
+            "CONTEXT_CHANGED": "a related file changed after the review (--include-context-changed places it anyway)"}
+PREVIEW = "publication-preview.md"
+
+
+def outcome_text(decision: dict) -> str:
+    """Where one finding goes, in words."""
+    outcome = decision["outcome"]
+    if outcome == "INLINE":
+        return (f"posted beside the code at {decision['path']}:{decision['side']}:"
+                f"{decision['line_start']}-{decision['line_end']}")
+    if outcome == "GENERAL":
+        why = "your choice in the draft" if decision["reason"] == "reviewer choice" else decision["reason"]
+        return f"posted in the general comment ({why})"
+    if outcome == "HELD":
+        return f"NOT posted: {HELD_WHY.get(decision['status'], decision['status'])}; a new review run is needed"
+    return f"NOT posted: Publish: no ({decision['reason'] or 'no reason given'})"
+
+
+def summary(plan: dict, report: dict) -> str:
+    """The check command's readable result: counts, then one line per finding in draft order."""
     counts = {}
     for decision in plan["decisions"]:
         counts[decision["outcome"]] = counts.get(decision["outcome"], 0) + 1
+    by_id = {f["stable_id"]: f for f in report["findings"]}
     lines = [f"Beside the code: {counts.get('INLINE', 0)}; general comment: {counts.get('GENERAL', 0)}; "
-             f"held: {counts.get('HELD', 0)}; omitted: {counts.get('OMITTED', 0)}; "
+             f"held: {counts.get('HELD', 0)}; not posted by you: {counts.get('OMITTED', 0)}; "
              f"draft edited: {'yes' if plan['draft_edited'] else 'no'}; PR moved since review: {'yes' if plan['moved'] else 'no'}"]
-    lines += [f"  {d['id']}: {d['outcome']} " + json.dumps({k: v for k, v in d.items() if k not in {'id', 'outcome'}})
+    lines += [f"  {d['id']} {by_id[d['id']]['severity']} \"{by_id[d['id']]['title']}\": {outcome_text(d)}"
               for d in plan["decisions"]]
     return "\n".join(lines)
+
+
+def quoted(text: str) -> str:
+    return "\n".join(f"> {line}" if line else ">" for line in text.splitlines())
+
+
+def render_preview(plan: dict, report: dict) -> str:
+    """What the PR author will see, from the exact request --publish would send. Posts nothing."""
+    snapshot, request = report["snapshot"], plan["request"]
+    by_id = {f["stable_id"]: f for f in report["findings"]}
+    inline = [d for d in plan["decisions"] if d["outcome"] == "INLINE"]
+    lines = [f"# Preview: what `--publish` would post to {snapshot['repository']}#{snapshot['pr_number']}", "",
+             "Nothing has been posted. The check command rewrites this file every time it runs; it is a view, not a",
+             f"record. The review would be one `COMMENT` review at commit `{request['commit_id'][:12]}`.", "",
+             "```text", summary(plan, report), "```", "",
+             "## The review's main text (general comment)", "", quoted(request["body"])]
+    # Comments are sent in draft order, so they pair with the INLINE decisions one to one.
+    for decision, comment in zip(inline, request["comments"], strict=True):
+        finding = by_id[decision["id"]]
+        lines += ["", f"## Beside {comment['path']}, {comment['side']} lines "
+                      f"{comment.get('start_line', comment['line'])}-{comment['line']}: "
+                      f"`{decision['id']}` {finding['severity']}", "", quoted(comment["body"])]
+    not_posted = [d for d in plan["decisions"] if d["outcome"] in {"HELD", "OMITTED"}]
+    lines += ["", "## Not posted", ""]
+    lines += [f"- `{d['id']}` {by_id[d['id']]['title']}: {outcome_text(d).removeprefix('NOT posted: ')}"
+              for d in not_posted] or ["- Every finding is posted."]
+    return "\n".join(lines) + "\n"
+
+
+PUBLISHED = "published.md"
+
+
+def review_link(review: dict) -> str:
+    return review.get("html_url") or f"review {review['id']}"
+
+
+def render_published(receipt: dict, report: dict) -> str:
+    """Human-readable companion of publication.json: what this run put on GitHub and where."""
+    snapshot, review = report["snapshot"], receipt["review"]
+    commit = receipt.get("posted_at_commit") or review.get("commit_id") or "unknown"
+    lines = [f"# Published: {snapshot['repository']}#{snapshot['pr_number']}", "",
+             f"One `COMMENT` review: {review_link(review)}, at commit `{commit[:12]}`. Posted reviews are never edited;",
+             "a new review run publishes a revised review. The full receipt is `publication.json`.", ""]
+    if receipt.get("unpublished_draft_edits"):
+        lines += ["**`review-draft.md` was edited after posting. Those edits are NOT on GitHub.**", ""]
+    links = receipt.get("finding_comments", {})
+    if "decisions" not in receipt:
+        lines += ["This review was posted by an earlier publication without a receipt here, so where each finding",
+                  "went is unknown. Comments found on GitHub for this run's findings:", ""]
+        lines += [f"- `{finding_id}`: {link['html_url']}" for finding_id, link in sorted(links.items())] or ["- None"]
+        return "\n".join(lines) + "\n"
+    by_id = {f["stable_id"]: f for f in report["findings"]}
+    lines += ["| Finding | Severity | Title | Outcome | Comment |", "|---|---|---|---|---|"]
+    for decision in receipt["decisions"]:
+        finding = by_id[decision["id"]]
+        if decision["id"] in links:
+            where = f"[comment]({links[decision['id']]['html_url']})"
+        elif decision["outcome"] == "GENERAL":
+            where = "in the review's main text"
+        else:
+            where = "—"
+        title = finding["title"].replace("|", "\\|")
+        lines.append(f"| `{decision['id']}` | {finding['severity']} | {title} | {outcome_text(decision)} | {where} |")
+    return "\n".join(lines) + "\n"
+
+
+def already_published(root: Path) -> str | None:
+    """A notice for the check command when this run's review is already on GitHub."""
+    receipt_path = review_run_directories(root)[0] / "publication.json"
+    if not receipt_path.is_file():
+        return None
+    receipt = json.loads(receipt_path.read_text())
+    draft = (review_run_directories(root)[0] / "review-draft.md").read_bytes()
+    if receipt.get("draft_sha256") is None:
+        edited = "unknown"
+    else:
+        edited = "no" if receipt["draft_sha256"] == hashlib.sha256(draft).hexdigest() else "yes (NOT on GitHub)"
+    return (f"Already published: {review_link(receipt['review'])}. Draft edited since: {edited}. "
+            "Publishing again posts nothing; start a new review run to publish a revised review.\n")
 
 
 def main() -> None:
@@ -408,12 +552,18 @@ def main() -> None:
     parser.add_argument("--publish", action="store_true", help="Create the COMMENT review on GitHub")
     parser.add_argument("--include-context-changed", action="store_true",
                         help="Also place findings whose related files changed after the review")
+    parser.add_argument("--json", action="store_true",
+                        help="Also print the exact request (check) or the receipt (--publish) as JSON")
     args = parser.parse_args()
     root = args.run_directory.resolve()
     try:
         if args.publish:
             receipt = publish(root, include_context_changed=args.include_context_changed)
-            print(json.dumps(receipt, indent=2))
+            results = review_run_directories(root)[0]
+            print((results / PUBLISHED).read_text())
+            print(f"Saved as {results / PUBLISHED}; the full receipt is {results / 'publication.json'}.")
+            if args.json:
+                print(json.dumps(receipt, indent=2))
             if receipt["reused_existing"]:
                 print(f"This run's review already exists ({receipt['review'].get('html_url', receipt['review']['id'])}); "
                       "nothing new was posted.", file=sys.stderr)
@@ -421,9 +571,17 @@ def main() -> None:
                 print("review-draft.md changed after the review was posted; those edits are NOT on GitHub. "
                       "Posted reviews are never edited: start a new review run to publish again.", file=sys.stderr)
         else:
-            _, plan, _ = prepare(root, include_context_changed=args.include_context_changed)
-            print(summary(plan))
-            print(json.dumps(plan["request"], indent=2))
+            # Said first, so it shows even when the check itself then fails (for example a closed PR).
+            if (notice := already_published(root)):
+                print(notice)
+            report, plan, _ = prepare(root, include_context_changed=args.include_context_changed)
+            results = review_run_directories(root)[0]
+            (results / PREVIEW).write_text(render_preview(plan, report))
+            print(summary(plan, report))
+            print(f"\nWhat the PR author would see: {results / PREVIEW}\n"
+                  "Nothing was posted. Run again with --publish to post it.")
+            if args.json:
+                print(json.dumps(plan["request"], indent=2))
     except DraftError as exc:
         raise SystemExit(f"review-draft.md: {exc}")
     except FileExistsError:

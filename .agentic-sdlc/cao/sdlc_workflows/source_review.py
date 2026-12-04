@@ -403,13 +403,17 @@ def rule_lines(finding: dict) -> list[str]:
 
 def render_comments(report: dict) -> str:
     snapshot = report["snapshot"]
-    lines = ["# Source code review", "", f"Reviewed HEAD: `{snapshot['head_sha']}`",
+    lines = ["# Source code review", "",
+             "> **Audit copy, never posted to GitHub.** What is posted is controlled by `review-draft.md`; check it",
+             "> with `python3 .agentic-sdlc/scripts/publish_source_review.py <run-dir>` before `--publish`.", "",
+             f"Reviewed HEAD: `{snapshot['head_sha']}`",
              f"Status: **{report['status']}**; coverage: **{report['coverage_status']}**.",
              "", report["summary"], "", "This review does not approve the PR or execute tests."]
     for finding in report["findings"]:
         location = finding_link(finding, snapshot)
         lines.extend(["", f"## {finding['stable_id']} — {finding['severity']} — {finding['route']}",
-                      "", f"**{finding['title']}** — {location}", "", finding["comment"], "",
+                      "", f"**{finding['title']}** — {location}", "", draft_default(finding["placement"]), "",
+                      finding["comment"], "",
                       f"Evidence: {finding['source_evidence']}",
                       f"Failure scenario: {finding['failure_scenario']}",
                       f"Consequence: {finding['consequence']}",
@@ -510,53 +514,88 @@ def finding_link(finding: dict, snapshot: dict) -> str:
 
 
 def draft_comment(finding: dict) -> str:
-    """Text addressed to the PR author; internal routing stays in a collapsed block."""
-    details = [f"- Finding: `{finding['stable_id']}` ({finding['category']}, confidence {finding['confidence']:.2f})",
+    """Text addressed to the PR author, all of it posted. Route, routing reasons and confidence are the
+    reviewer's own triage and stay in comments.md and code-review.json."""
+    details = [f"- Finding: `{finding['stable_id']}` ({finding['category']})",
                f"- Failure scenario: {finding['failure_scenario']}",
                f"- Evidence: {finding['source_evidence']}",
-               f"- Consequence: {finding['consequence']}",
-               f"- Route: {finding['route']} ({'; '.join(finding['routing_reasons'])})"]
+               f"- Consequence: {finding['consequence']}"]
     if finding.get("standard_ref") is not None:
         details.append(f"- Rule: {rule_label(finding['standard_ref'], finding['rule_level'])}")
     return "\n".join([f"**{finding['title']}** ({finding['severity']})", "", finding["comment"], "",
                       f"**Fix direction:** {finding['remediation_direction']}", "",
                       f"**Suggested verification:** {finding['verification_method']}", "",
-                      "<details><summary>Review details</summary>", "", *details, "", "</details>"])
+                      "<details><summary>Details</summary>", "", *details, "", "</details>"])
+
+
+# What each route asks of the person reviewing the draft. The route is about who fixes a finding,
+# not about publishing: every finding is posted unless its heading says `Publish: no`.
+ROUTE_ASKS = {
+    "HUMAN_REQUIRED": "Check it is right and how it is worded: it touches a protected area, is high impact or needs a judgment",
+    "AUTO_FIX": "Check it is right; the fix looks local, clear and checkable (the PR author still fixes it)",
+    "SUGGESTION": "Decide whether to post it: it comes from a NICE-TO-HAVE rule",
+}
+# The visible headings of the draft are its controls (parsed by publish_source_review.parse_draft).
+DRAFT_GENERAL_HEADING = "## General comment · posted as the review's main text"
+
+
+def draft_anchor(placement: dict) -> str:
+    if placement["mode"] == "GENERAL":
+        return "general"
+    return f"{placement['path']}:{placement['side']}:{placement['line_start']}-{placement['line_end']}"
+
+
+def draft_default(placement: dict) -> str:
+    """Where the draft starts a finding, for the audit copy; the draft's heading may change it."""
+    if placement["mode"] == "GENERAL":
+        return f"_Draft default: posted in the general comment ({placement['reason']})._"
+    return (f"_Draft default: posted beside the code at {placement['path']}:{placement['side']}:"
+            f"{placement['line_start']}-{placement['line_end']}._")
+
+
+def draft_finding_heading(finding: dict) -> str:
+    """The finding's switch: `Publish:` and `Where:` are edited here, in plain sight."""
+    return (f"## {finding['stable_id']} · {finding['severity']} · Publish: yes · "
+            f"Where: {draft_anchor(finding['placement'])}")
 
 
 def render_draft(report: dict) -> str:
-    """Editable publication draft. Only the marked blocks are parsed and published."""
+    """Editable publication draft. Only the general block and the finding blocks are parsed and published."""
     snapshot = report["snapshot"]
     ordered = attention_order(report["findings"])
-    human = [f for f in ordered if f["route"] == "HUMAN_REQUIRED"]
     general = [f for f in ordered if f["placement"]["mode"] == "GENERAL"]
     pr = (f"{snapshot['repository']}#{snapshot['pr_number']}" if snapshot["repository"]
           else "local fixture (cannot be published)")
+    gaps = len(report["coverage_gaps"])
     lines = [f"<!-- cao-source-review-draft base=\"{snapshot['base_sha']}\" head=\"{snapshot['head_sha']}\" -->",
              f"# Review draft: {pr} at `{snapshot['head_sha'][:12]}`", "",
-             "Edit the text inside the marked blocks. Per finding you may set `publish=\"no\"` (with an",
-             "optional `reason`), change `anchor` to another `path:RIGHT|LEFT:start-end` inside the diff,",
-             "or set `anchor=\"general\"`. Text outside the blocks is ignored. Adding findings is not",
-             "supported: put your own remarks in the general comment. Check with",
-             "`python3 .agentic-sdlc/scripts/publish_source_review.py <run-dir>` before `--publish`.", "",
-             f"## Needs your decision ({len(human)})", ""]
-    lines += [f"- `{f['stable_id']}` {f['severity']}: {f['title']} ({f['file']}:{f['line_start']})"
-              for f in human] or ["- None"]
-    lines += ["", f"## Placed in the general comment, not beside the code ({len(general)})", ""]
-    lines += [f"- `{f['stable_id']}`: {f['placement']['reason']}" for f in general] or ["- None"]
-    lines += ["", f"Coverage: {report['coverage_status']}, {len(report['coverage_gaps'])} gap(s), listed in the general comment.",
-              "", "<!-- general -->", report["summary"], ""]
+             "## What this draft posts", "",
+             f"All {len(ordered)} finding(s) are set to be posted. Each finding's heading is its switch:",
+             "", "- `Publish: no` leaves it out; add ` · Reason: …` to record why;",
+             "- `Where:` is `path:RIGHT|LEFT:start-end` inside the diff (a comment beside the code) or `general`",
+             "  (in the general comment).", "",
+             "Edit the text under the headings as you like. Text outside the general comment and the findings is",
+             "ignored. Adding findings is not supported: put your own remarks in the general comment.", "",
+             "| Finding | Severity | Route | What the route asks of you |", "|---|---|---|---|"]
+    lines += [f"| `{f['stable_id']}` {table_cell(f['title'])} ({table_cell(f['file'])}:{f['line_start']}) | "
+              f"{f['severity']} | {f['route']} | {ROUTE_ASKS[f['route']]} |" for f in ordered] or ["| None | | | |"]
+    if general:
+        lines += ["", "Set to the general comment because they cannot go beside the code:", ""]
+        lines += [f"- `{f['stable_id']}`: {f['placement']['reason']}" for f in general]
+    lines += ["", "**Always posted:** the general comment below, including any suggestions in it, and the coverage",
+              f"gaps ({gaps}), which are added after it. Coverage: {report['coverage_status']}.", "",
+              "**Never posted:** `comments.md` (the full audit copy, with the rules table), candidates rejected or",
+              "merged on validation, and each finding's route and confidence.", "",
+              "**Before publishing,** check what will be posted:",
+              "`python3 .agentic-sdlc/scripts/publish_source_review.py <run-dir>` (without `--publish`).", "",
+              DRAFT_GENERAL_HEADING, "", report["summary"], ""]
     if report.get("suggestions"):
         lines += ["Suggestions from the review rules, outside the lines this PR changes (optional):", ""]
         lines += [f"- {finding_link(s, snapshot)} ({s['standard_ref']}): {s['comment']}" for s in report["suggestions"]]
         lines += [""]
     lines += ["This review does not approve the PR or execute tests.", "<!-- end general -->"]
     for finding in ordered:
-        placement = finding["placement"]
-        anchor = ("general" if placement["mode"] == "GENERAL" else
-                  f"{placement['path']}:{placement['side']}:{placement['line_start']}-{placement['line_end']}")
-        lines += ["", f"<!-- finding id=\"{finding['stable_id']}\" publish=\"yes\" anchor=\"{anchor}\" reason=\"\" -->",
-                  draft_comment(finding), "<!-- end finding -->"]
+        lines += ["", draft_finding_heading(finding), "", draft_comment(finding), "<!-- end finding -->"]
     return "\n".join(lines) + "\n"
 
 
