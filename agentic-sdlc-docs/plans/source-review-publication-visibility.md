@@ -118,3 +118,9 @@ request, where they will land, and what text the PR author will see:
   comment by the reviewer" in the posted text; it now keeps the review's reason. 471 tests pass. Offline check with
   the fixture run's real data (stand-in PR file list, one finding set to `Publish: no`): summary and preview correct.
   The check against a real PR is part of step 6.
+- 2026-12-04: step 4 built: `--publish` writes `published.md` (review link, commit, and per finding its outcome
+  and comment link; a reuse without a receipt says the outcomes are unknown and lists the comments found), and
+  prints it instead of the receipt JSON (`--json` adds the receipt). The check command starts with "Already
+  published: <link>. Draft edited since: no / yes (NOT on GitHub) / unknown", printed before the check so it shows
+  even when the PR is closed. Printing `published.md` instead of the JSON was not in D6; it follows D5. 474 tests
+  pass. Live check is part of step 6.

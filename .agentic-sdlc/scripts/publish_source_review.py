@@ -4,9 +4,11 @@
 Without --publish nothing is written to GitHub: the draft is parsed, every comment
 location is checked against the pull request's current diff, a summary says where
 each finding goes, and publication-preview.md in the results folder shows what the
-PR author would see (--json also prints the exact request). With --publish, one review is created atomically with event COMMENT:
-the general comment plus one comment beside the code per placed finding. The tool
-never approves, requests changes, dismisses, edits, deletes or resolves anything.
+PR author would see (--json also prints the exact request). With --publish, one
+review is created atomically with event COMMENT: the general comment plus one
+comment beside the code per placed finding. The receipt is publication.json, and
+published.md says what went where, with links. The tool never approves, requests
+changes, dismisses, edits, deletes or resolves anything.
 
 If the PR moved since the review, each finding is checked against the new head in
 the run's private object store: only findings whose commented lines are unchanged
@@ -424,6 +426,7 @@ def publish(root: Path, *, include_context_changed: bool = False) -> dict:
                 receipt['finding_comments'][finding['stable_id']] = {
                     'id': matches[0]['id'], 'html_url': matches[0]['html_url'], 'review_id': review['id']}
         receipt_path.write_text(json.dumps(receipt, indent=2) + "\n")
+        (root / PUBLISHED).write_text(render_published(receipt, report))
         return receipt
     finally:
         lock.unlink()
@@ -490,6 +493,58 @@ def render_preview(plan: dict, report: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+PUBLISHED = "published.md"
+
+
+def review_link(review: dict) -> str:
+    return review.get("html_url") or f"review {review['id']}"
+
+
+def render_published(receipt: dict, report: dict) -> str:
+    """Human-readable companion of publication.json: what this run put on GitHub and where."""
+    snapshot, review = report["snapshot"], receipt["review"]
+    commit = receipt.get("posted_at_commit") or review.get("commit_id") or "unknown"
+    lines = [f"# Published: {snapshot['repository']}#{snapshot['pr_number']}", "",
+             f"One `COMMENT` review: {review_link(review)}, at commit `{commit[:12]}`. Posted reviews are never edited;",
+             "a new review run publishes a revised review. The full receipt is `publication.json`.", ""]
+    if receipt.get("unpublished_draft_edits"):
+        lines += ["**`review-draft.md` was edited after posting. Those edits are NOT on GitHub.**", ""]
+    links = receipt.get("finding_comments", {})
+    if "decisions" not in receipt:
+        lines += ["This review was posted by an earlier publication without a receipt here, so where each finding",
+                  "went is unknown. Comments found on GitHub for this run's findings:", ""]
+        lines += [f"- `{finding_id}`: {link['html_url']}" for finding_id, link in sorted(links.items())] or ["- None"]
+        return "\n".join(lines) + "\n"
+    by_id = {f["stable_id"]: f for f in report["findings"]}
+    lines += ["| Finding | Severity | Title | Outcome | Comment |", "|---|---|---|---|---|"]
+    for decision in receipt["decisions"]:
+        finding = by_id[decision["id"]]
+        if decision["id"] in links:
+            where = f"[comment]({links[decision['id']]['html_url']})"
+        elif decision["outcome"] == "GENERAL":
+            where = "in the review's main text"
+        else:
+            where = "—"
+        title = finding["title"].replace("|", "\\|")
+        lines.append(f"| `{decision['id']}` | {finding['severity']} | {title} | {outcome_text(decision)} | {where} |")
+    return "\n".join(lines) + "\n"
+
+
+def already_published(root: Path) -> str | None:
+    """A notice for the check command when this run's review is already on GitHub."""
+    receipt_path = review_run_directories(root)[0] / "publication.json"
+    if not receipt_path.is_file():
+        return None
+    receipt = json.loads(receipt_path.read_text())
+    draft = (review_run_directories(root)[0] / "review-draft.md").read_bytes()
+    if receipt.get("draft_sha256") is None:
+        edited = "unknown"
+    else:
+        edited = "no" if receipt["draft_sha256"] == hashlib.sha256(draft).hexdigest() else "yes (NOT on GitHub)"
+    return (f"Already published: {review_link(receipt['review'])}. Draft edited since: {edited}. "
+            "Publishing again posts nothing; start a new review run to publish a revised review.\n")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("run_directory", type=Path,
@@ -498,13 +553,17 @@ def main() -> None:
     parser.add_argument("--include-context-changed", action="store_true",
                         help="Also place findings whose related files changed after the review")
     parser.add_argument("--json", action="store_true",
-                        help="Without --publish, also print the exact request as JSON")
+                        help="Also print the exact request (check) or the receipt (--publish) as JSON")
     args = parser.parse_args()
     root = args.run_directory.resolve()
     try:
         if args.publish:
             receipt = publish(root, include_context_changed=args.include_context_changed)
-            print(json.dumps(receipt, indent=2))
+            results = review_run_directories(root)[0]
+            print((results / PUBLISHED).read_text())
+            print(f"Saved as {results / PUBLISHED}; the full receipt is {results / 'publication.json'}.")
+            if args.json:
+                print(json.dumps(receipt, indent=2))
             if receipt["reused_existing"]:
                 print(f"This run's review already exists ({receipt['review'].get('html_url', receipt['review']['id'])}); "
                       "nothing new was posted.", file=sys.stderr)
@@ -512,6 +571,9 @@ def main() -> None:
                 print("review-draft.md changed after the review was posted; those edits are NOT on GitHub. "
                       "Posted reviews are never edited: start a new review run to publish again.", file=sys.stderr)
         else:
+            # Said first, so it shows even when the check itself then fails (for example a closed PR).
+            if (notice := already_published(root)):
+                print(notice)
             report, plan, _ = prepare(root, include_context_changed=args.include_context_changed)
             results = review_run_directories(root)[0]
             (results / PREVIEW).write_text(render_preview(plan, report))

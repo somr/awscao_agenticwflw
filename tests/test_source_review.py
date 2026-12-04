@@ -495,6 +495,56 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual((receipt['review']['id'], receipt['comments'][0]['html_url'][-4:]), (21, 'r301'))
         self.assertFalse((self.root / 'publication.lock').exists())
 
+    def test_published_md_says_what_went_where_with_links(self):
+        low, high, medium = (f['stable_id'] for f in self.findings)
+        (self.root / 'review-draft.md').write_text(self.draft.replace(
+            f'{low} · LOW · Publish: yes · Where: code.py:RIGHT:2-3',
+            f'{low} · LOW · Publish: no · Where: code.py:RIGHT:2-3 · Reason: false positive'))
+        fake = self.fake_github([], [])
+        def github(endpoint, payload=None, paginate=False):
+            result = fake(endpoint, payload=payload, paginate=paginate)
+            if payload is not None:
+                result['html_url'] = 'https://github.com/owner/repo/pull/7#pullrequestreview-21'
+            if endpoint.endswith('/pulls/7/comments?per_page=100'):
+                result[0][1]['body'] = 'Explanation\n\n' + publisher.finding_comment_marker(self.report, high)
+            return result
+        with patch.object(publisher, 'gh', side_effect=github):
+            publisher.publish(self.root)
+        text = (self.root / publisher.PUBLISHED).read_text()
+        self.assertIn('One `COMMENT` review: https://github.com/owner/repo/pull/7#pullrequestreview-21, at commit `bbbbbbbbbbbb`', text)
+        self.assertIn(f'| `{high}` | HIGH | Defect 1 | posted beside the code at code.py:RIGHT:12-12 | '
+                      '[comment](https://github.com/owner/repo/pull/7#discussion_r301) |', text)
+        self.assertIn(f"| `{medium}` | MEDIUM | Defect 2 | posted in the general comment (Lines 20-21", text)
+        self.assertIn("| in the review's main text |", text)
+        self.assertIn(f'| `{low}` | LOW | Defect 0 | NOT posted: Publish: no (false positive) | — |', text)
+        self.assertNotIn('NOT on GitHub', text)
+        self.assertIn('Draft edited since: no.', publisher.already_published(self.root))
+        (self.root / 'review-draft.md').write_text(self.draft.replace('Explanation 1', 'Too late'))
+        self.assertIn('Draft edited since: yes (NOT on GitHub).', publisher.already_published(self.root))
+        with patch.object(publisher, 'gh', side_effect=github):
+            publisher.publish(self.root)
+        self.assertIn('Those edits are NOT on GitHub.', (self.root / publisher.PUBLISHED).read_text())
+
+    def test_publish_command_prints_published_md_and_json_only_on_request(self):
+        for argv, has_json in (([], False), (['--json'], True)):
+            out = io.StringIO()
+            with self.subTest(argv=argv), patch.object(sys, 'argv', ['publish', str(self.root), '--publish', *argv]), \
+                    patch.object(sys, 'stdout', out), patch.object(publisher, 'gh', side_effect=self.fake_github([], [])):
+                publisher.main()
+                self.assertTrue(out.getvalue().startswith('# Published: owner/repo#7'))
+                self.assertIn(f'Saved as {self.root / publisher.PUBLISHED}', out.getvalue())
+                self.assertEqual('"reused_existing"' in out.getvalue(), has_json)
+
+    def test_check_command_says_first_when_the_run_is_already_published(self):
+        self.assertIsNone(publisher.already_published(self.root))
+        (self.root / 'publication.json').write_text(json.dumps({'review': {'id': 21, 'html_url': 'https://x/r21'}}))
+        out = io.StringIO()
+        with patch.object(sys, 'argv', ['publish', str(self.root)]), patch.object(sys, 'stdout', out), \
+                patch.object(publisher, 'prepare', side_effect=ValueError('PR is closed; nothing can be published')):
+            with self.assertRaises(SystemExit):
+                publisher.main()
+        self.assertTrue(out.getvalue().startswith('Already published: https://x/r21. Draft edited since: unknown.'))
+
     def test_receipt_maps_finding_by_appended_marker_not_editable_prose(self):
         fake = self.fake_github([], [])
         low, high = self.findings[0]['stable_id'], self.findings[1]['stable_id']
@@ -643,6 +693,7 @@ class PublicationTests(unittest.TestCase):
         self.assertIn('read back from GitHub', receipt['note'])
         self.assertEqual([c['id'] for c in receipt['comments']], [301])
         self.assertFalse(any(p is not None for _, p in calls))
+        self.assertIn('where each finding\nwent is unknown', (self.root / publisher.PUBLISHED).read_text())
 
 
 class CurrencyTests(unittest.TestCase):
