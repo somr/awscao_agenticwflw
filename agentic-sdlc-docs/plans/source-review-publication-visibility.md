@@ -111,3 +111,10 @@ request, where they will land, and what text the PR author will see:
   `HUMAN_REQUIRED` ownership check, MEDIUM `AUTO_FIX` slice), visible headings that parse to the expected switches,
   no route or confidence in any posted body; `comments.md` starts with the audit-copy banner and shows each draft
   default; the publish tool refuses the fixture ("nothing to publish to"), as expected.
+- 2026-12-04: step 3 built: the check command prints one line per finding with its title and where it goes, writes
+  `publication-preview.md` (the exact request quoted: general comment, each comment under its file and lines, then
+  what is not posted), and prints the request JSON only with `--json`. Found and fixed while testing: a finding the
+  review itself placed in the general comment (it cannot go beside the code) was labelled "Placed in the general
+  comment by the reviewer" in the posted text; it now keeps the review's reason. 471 tests pass. Offline check with
+  the fixture run's real data (stand-in PR file list, one finding set to `Publish: no`): summary and preview correct.
+  The check against a real PR is part of step 6.

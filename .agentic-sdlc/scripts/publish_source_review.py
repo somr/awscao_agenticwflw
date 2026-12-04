@@ -2,8 +2,9 @@
 """Publish a reviewed, human-edited source-review draft as one COMMENT review.
 
 Without --publish nothing is written to GitHub: the draft is parsed, every comment
-location is checked against the pull request's current diff, and the exact request
-is printed. With --publish, one review is created atomically with event COMMENT:
+location is checked against the pull request's current diff, a summary says where
+each finding goes, and publication-preview.md in the results folder shows what the
+PR author would see (--json also prints the exact request). With --publish, one review is created atomically with event COMMENT:
 the general comment plus one comment beside the code per placed finding. The tool
 never approves, requests changes, dismisses, edits, deletes or resolves anything.
 
@@ -292,8 +293,14 @@ def plan_review(working: Path, report: dict, draft_text: str, metadata: dict, fi
             continue
         anchor = item["anchor"]
         if anchor is None:
-            general_items.append((item, finding, "Placed in the general comment by the reviewer"))
-            decisions.append({"id": item["id"], "outcome": "GENERAL", "reason": "reviewer choice"})
+            # The review itself places a finding here when it cannot go beside the code; keep its reason.
+            placement = finding.get("placement") or {}
+            if placement.get("mode") == "GENERAL":
+                general_items.append((item, finding, placement["reason"]))
+                decisions.append({"id": item["id"], "outcome": "GENERAL", "reason": placement["reason"]})
+            else:
+                general_items.append((item, finding, "Placed in the general comment by the reviewer"))
+                decisions.append({"id": item["id"], "outcome": "GENERAL", "reason": "reviewer choice"})
             continue
         note = ""
         if moved:
@@ -422,16 +429,65 @@ def publish(root: Path, *, include_context_changed: bool = False) -> dict:
         lock.unlink()
 
 
-def summary(plan: dict) -> str:
+HELD_WHY = {"CHANGED": "the commented lines changed after the review",
+            "GONE": "the file no longer exists at the PR's head",
+            "CONTEXT_CHANGED": "a related file changed after the review (--include-context-changed places it anyway)"}
+PREVIEW = "publication-preview.md"
+
+
+def outcome_text(decision: dict) -> str:
+    """Where one finding goes, in words."""
+    outcome = decision["outcome"]
+    if outcome == "INLINE":
+        return (f"posted beside the code at {decision['path']}:{decision['side']}:"
+                f"{decision['line_start']}-{decision['line_end']}")
+    if outcome == "GENERAL":
+        why = "your choice in the draft" if decision["reason"] == "reviewer choice" else decision["reason"]
+        return f"posted in the general comment ({why})"
+    if outcome == "HELD":
+        return f"NOT posted: {HELD_WHY.get(decision['status'], decision['status'])}; a new review run is needed"
+    return f"NOT posted: Publish: no ({decision['reason'] or 'no reason given'})"
+
+
+def summary(plan: dict, report: dict) -> str:
+    """The check command's readable result: counts, then one line per finding in draft order."""
     counts = {}
     for decision in plan["decisions"]:
         counts[decision["outcome"]] = counts.get(decision["outcome"], 0) + 1
+    by_id = {f["stable_id"]: f for f in report["findings"]}
     lines = [f"Beside the code: {counts.get('INLINE', 0)}; general comment: {counts.get('GENERAL', 0)}; "
-             f"held: {counts.get('HELD', 0)}; omitted: {counts.get('OMITTED', 0)}; "
+             f"held: {counts.get('HELD', 0)}; not posted by you: {counts.get('OMITTED', 0)}; "
              f"draft edited: {'yes' if plan['draft_edited'] else 'no'}; PR moved since review: {'yes' if plan['moved'] else 'no'}"]
-    lines += [f"  {d['id']}: {d['outcome']} " + json.dumps({k: v for k, v in d.items() if k not in {'id', 'outcome'}})
+    lines += [f"  {d['id']} {by_id[d['id']]['severity']} \"{by_id[d['id']]['title']}\": {outcome_text(d)}"
               for d in plan["decisions"]]
     return "\n".join(lines)
+
+
+def quoted(text: str) -> str:
+    return "\n".join(f"> {line}" if line else ">" for line in text.splitlines())
+
+
+def render_preview(plan: dict, report: dict) -> str:
+    """What the PR author will see, from the exact request --publish would send. Posts nothing."""
+    snapshot, request = report["snapshot"], plan["request"]
+    by_id = {f["stable_id"]: f for f in report["findings"]}
+    inline = [d for d in plan["decisions"] if d["outcome"] == "INLINE"]
+    lines = [f"# Preview: what `--publish` would post to {snapshot['repository']}#{snapshot['pr_number']}", "",
+             "Nothing has been posted. The check command rewrites this file every time it runs; it is a view, not a",
+             f"record. The review would be one `COMMENT` review at commit `{request['commit_id'][:12]}`.", "",
+             "```text", summary(plan, report), "```", "",
+             "## The review's main text (general comment)", "", quoted(request["body"])]
+    # Comments are sent in draft order, so they pair with the INLINE decisions one to one.
+    for decision, comment in zip(inline, request["comments"], strict=True):
+        finding = by_id[decision["id"]]
+        lines += ["", f"## Beside {comment['path']}, {comment['side']} lines "
+                      f"{comment.get('start_line', comment['line'])}-{comment['line']}: "
+                      f"`{decision['id']}` {finding['severity']}", "", quoted(comment["body"])]
+    not_posted = [d for d in plan["decisions"] if d["outcome"] in {"HELD", "OMITTED"}]
+    lines += ["", "## Not posted", ""]
+    lines += [f"- `{d['id']}` {by_id[d['id']]['title']}: {outcome_text(d).removeprefix('NOT posted: ')}"
+              for d in not_posted] or ["- Every finding is posted."]
+    return "\n".join(lines) + "\n"
 
 
 def main() -> None:
@@ -441,6 +497,8 @@ def main() -> None:
     parser.add_argument("--publish", action="store_true", help="Create the COMMENT review on GitHub")
     parser.add_argument("--include-context-changed", action="store_true",
                         help="Also place findings whose related files changed after the review")
+    parser.add_argument("--json", action="store_true",
+                        help="Without --publish, also print the exact request as JSON")
     args = parser.parse_args()
     root = args.run_directory.resolve()
     try:
@@ -454,9 +512,14 @@ def main() -> None:
                 print("review-draft.md changed after the review was posted; those edits are NOT on GitHub. "
                       "Posted reviews are never edited: start a new review run to publish again.", file=sys.stderr)
         else:
-            _, plan, _ = prepare(root, include_context_changed=args.include_context_changed)
-            print(summary(plan))
-            print(json.dumps(plan["request"], indent=2))
+            report, plan, _ = prepare(root, include_context_changed=args.include_context_changed)
+            results = review_run_directories(root)[0]
+            (results / PREVIEW).write_text(render_preview(plan, report))
+            print(summary(plan, report))
+            print(f"\nWhat the PR author would see: {results / PREVIEW}\n"
+                  "Nothing was posted. Run again with --publish to post it.")
+            if args.json:
+                print(json.dumps(plan["request"], indent=2))
     except DraftError as exc:
         raise SystemExit(f"review-draft.md: {exc}")
     except FileExistsError:

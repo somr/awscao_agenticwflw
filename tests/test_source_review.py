@@ -1,6 +1,7 @@
 """Source review contracts, routing, isolation and orchestration regression tests."""
 import copy
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -549,6 +550,51 @@ class PublicationTests(unittest.TestCase):
                     with self.assertRaises(SystemExit) as raised:
                         publisher.main()
                 self.assertIn(expected, str(raised.exception.code))
+
+    def test_check_summary_and_preview_show_where_each_finding_goes(self):
+        low, high, medium = (f['stable_id'] for f in self.findings)
+        # high stays beside the code, low is left out, medium was already placed in the general comment.
+        draft = self.draft.replace(f'{low} · LOW · Publish: yes · Where: code.py:RIGHT:2-3',
+                                   f'{low} · LOW · Publish: no · Where: code.py:RIGHT:2-3 · Reason: false positive')
+        plan = self.plan(draft)
+        text = publisher.summary(plan, self.report)
+        self.assertIn('Beside the code: 1; general comment: 1; held: 0; not posted by you: 1; draft edited: yes', text)
+        self.assertIn(f'{high} HIGH "Defect 1": posted beside the code at code.py:RIGHT:12-12', text)
+        self.assertIn(f'{medium} MEDIUM "Defect 2": posted in the general comment (Lines 20-21', text)
+        self.assertIn(f'{low} LOW "Defect 0": NOT posted: Publish: no (false positive)', text)
+        preview = publisher.render_preview(plan, self.report)
+        self.assertTrue(preview.startswith('# Preview: what `--publish` would post to owner/repo#7'))
+        self.assertIn(f'## Beside code.py, RIGHT lines 12-12: `{high}` HIGH', preview)
+        self.assertIn(f'- `{low}` Defect 0: Publish: no (false positive)', preview)
+        # The preview quotes exactly what the request sends, so it cannot drift from what is posted.
+        quoted = '\n'.join(line.removeprefix('> ').removeprefix('>') for line in preview.splitlines())
+        self.assertIn(plan['request']['body'], quoted)
+        self.assertIn(plan['request']['comments'][0]['body'], quoted)
+        self.assertNotIn('Explanation 0', preview)
+        self.assertIn('_Lines 20-21 are not within one changed section of the diff._', plan['request']['body'])
+        self.assertNotIn('by the reviewer', plan['request']['body'])
+        chosen = self.plan(self.draft.replace(f'{high} · HIGH · Publish: yes · Where: code.py:RIGHT:12-12',
+                                              f'{high} · HIGH · Publish: yes · Where: general'))
+        self.assertIn(f'{high} HIGH "Defect 1": posted in the general comment (your choice in the draft)',
+                      publisher.summary(chosen, self.report))
+        self.assertIn('- Every finding is posted.', publisher.render_preview(chosen, self.report))
+        self.assertIn('_Placed in the general comment by the reviewer._', chosen['request']['body'])
+        for status, words in (('CHANGED', 'the commented lines changed'), ('GONE', 'no longer exists'),
+                              ('CONTEXT_CHANGED', '--include-context-changed')):
+            with self.subTest(status=status):
+                self.assertIn(words, publisher.outcome_text({'id': high, 'outcome': 'HELD', 'status': status}))
+
+    def test_check_command_writes_the_preview_and_prints_json_only_on_request(self):
+        plan = self.plan()
+        for argv, has_json in (([], False), (['--json'], True)):
+            out = io.StringIO()
+            with self.subTest(argv=argv), patch.object(sys, 'argv', ['publish', str(self.root), *argv]), \
+                    patch.object(publisher, 'prepare', return_value=(self.report, plan, 'repos/owner/repo/pulls/7')), \
+                    patch.object(sys, 'stdout', out):
+                publisher.main()
+                self.assertIn('Nothing was posted.', out.getvalue())
+                self.assertEqual('"commit_id"' in out.getvalue(), has_json)
+                self.assertEqual((self.root / publisher.PREVIEW).read_text(), publisher.render_preview(plan, self.report))
 
     def split_run(self):
         """Lay the run out as the workflow does: results in records, working files in runtime."""
