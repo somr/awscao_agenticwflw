@@ -177,7 +177,9 @@ The [hardening plan](hardening-plan.md) is proposed work, not implemented protec
 - Verification runs application code and tests in host subprocesses; the agent write hook does not sandbox that execution. Delivery also shares its checkout and has no enforced run isolation.
 - Human PR decisions are local records, not verified GitHub reviews. Remote PR creation and deployment automation are outside the current implementation. Parallel workers own files by declaration only: the hook confines each worker to its worktree and the source roots, not to its listed files.
 
-See [future versions](future-versions.md) for remaining gaps, mitigation directions and reassessment criteria, including planning/source-root alignment and failure reporting.
+See [future versions](future-versions.md) for remaining gaps, mitigation directions and reassessment criteria, including planning/source-root alignment and failure reporting, and the parked
+[step-output plan](agentic-sdlc-docs/plans/step-output-observability.md): an informative line per step on the CAO
+screen instead of `Written.`, and a progress log of checked facts.
 
 ## Where to read next
 
