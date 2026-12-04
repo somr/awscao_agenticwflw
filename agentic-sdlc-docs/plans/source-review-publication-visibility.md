@@ -105,3 +105,9 @@ request, where they will land, and what text the PR author will see:
 - 2026-12-04: step 2 built: `comments.md` starts with an "Audit copy, never posted" banner and each finding says
   where the draft starts it ("Draft default: posted beside the code at …" or "… in the general comment (reason)").
   469 tests pass.
+- 2026-12-04: Source review reinstalled by its upgrade procedure (library `ba79ad7b2163e071`; the other four
+  workflows already differed from `main` and were left alone), plan approved by the user. Live fixture run
+  `source-review-visibility-1` (Claude Code): completed; the draft has the overview table with both findings (HIGH
+  `HUMAN_REQUIRED` ownership check, MEDIUM `AUTO_FIX` slice), visible headings that parse to the expected switches,
+  no route or confidence in any posted body; `comments.md` starts with the audit-copy banner and shows each draft
+  default; the publish tool refuses the fixture ("nothing to publish to"), as expected.
